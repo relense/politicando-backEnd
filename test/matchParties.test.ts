@@ -157,6 +157,7 @@ describe("foreign parties", () => {
     "O Partido Social Democrata alemão e o PSD romeno",
     "A CDU alemã, a CDU de Merz e a CDU/CSU",
     "O Partido Socialista de Espanha e o Partido Socialista do Brasil",
+    "O Partido Socialista de Pedro Sánchez e o PS de Sánchez",
   ])("ignores %s", (text) => {
     expect(match(text)).toEqual([]);
   });

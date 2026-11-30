@@ -40,6 +40,7 @@ const FOREIGN_QUALIFIER = [
   "dinamarquesa", "holand[eê]s", "holandesa", "belga", "grego", "grega", "romeno", "romena",
   "b[úu]lgaro", "b[úu]lgara", "h[úu]ngaro", "h[úu]ngara", "polaco", "polaca", "brasileir[oa]",
   "angolan[oa]", "mo[çc]ambican[oa]", "[Ee]uropeu", "[Ee]uropeia", "[Oo]per[áa]rio", "[Oo]brero", "de Merz",
+  "de (?:Pedro )?S[áa]nchez", "de Macron", "de Lula", "de Starmer", "de Meloni",
   "d[aeo]s? (?:Alemanha|Espanha|Fran[çc]a|It[áa]lia|Reino Unido|Su[ée]cia|Dinamarca|Holanda|B[ée]lgica|Gr[ée]cia|Rom[ée]nia|Bulg[áa]ria|Hungria|Pol[óo]nia|Brasil|Angola|Mo[çc]ambique|Cabo Verde)",
 ].join("|");
 

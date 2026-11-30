@@ -214,6 +214,17 @@ describe("ingest", () => {
     expect(first).toMatchObject({ new: 1, skippedForeign: 1, matched: 0 });
   });
 
+  it("skips another country's politics unless it names someone of ours", async () => {
+    const spain = "O Presidente norte-americano, Donald Trump, celebrou a derrota do Partido Socialista nas eleições em Espanha. O Partido Socialista perdeu";
+    const reaction = "O PS português felicitou o PSOE pelas eleições em Espanha. O PS de Lisboa";
+    const { first } = await run({
+      [FEED]: [200, feed(item("/trump", "Trump diz que derrota do PS é uma ótima notícia"), item("/reacao", "PS reage"))],
+      "https://a.pt/trump": [200, page(spain)],
+      "https://a.pt/reacao": [200, page(reaction)],
+    });
+    expect(first).toMatchObject({ skippedForeign: 1, matched: 1 });
+  });
+
   it("ignores links to other sites and treats tracking variants as one article", async () => {
     const { first } = await run({
       [FEED]: [
