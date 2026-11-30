@@ -32,6 +32,7 @@ import {
   type InitiativeIndex,
   type InitiativeMatch,
 } from "../matching/matchInitiatives.js";
+import { isForeignStory } from "../matching/foreignStory.js";
 import { PARTY_DEFINITIONS } from "../matching/parties.js";
 import { loadMatchableLocalOfficials } from "../places/localOfficials.js";
 import { GOVERNMENT_ALIASES } from "../government/aliases.js";
@@ -60,6 +61,7 @@ export interface SourceStats {
   rejected: number;
   /** Over this run's page budget, or temporarily unavailable. Retried next run. */
   deferred: number;
+  /** In a world section, or about another country's politics (src/matching/foreignStory.ts). */
   skippedForeign: number;
   malformed: number;
   failed: number;
@@ -372,7 +374,15 @@ const scanSource = async (
 
       const text = { title, content: `${description}\n${bodyText}` };
       const matches = matchArticle(text, matchable.parties, matchable.deputies);
-      if (matches.parties.length > 0) {
+      const people = matches.parties.length > 0
+        ? { government: matchNames(text, matchable.government), president: matchNames(text, matchable.president), local: matchNames(text, matchable.local ?? []) }
+        : null;
+      // Another country's politics, naming a party like ours ("o Partido Socialista de Pedro Sánchez").
+      const anchored = people !== null && (matches.deputies.length + people.government.length + people.president.length + people.local.length > 0);
+      if (people && isForeignStory(text, anchored)) {
+        await markSeen(db, url);
+        stats.skippedForeign++;
+      } else if (people) {
         const initiativeMatches = matchInitiatives(matchable.initiatives, {
           text: `${title}\n${description}\n${bodyText}`.slice(0, INITIATIVE_TEXT_CHARS),
           publishedAt: item.publishedAt,
@@ -389,10 +399,7 @@ const scanSource = async (
             publishedAt: item.publishedAt,
             kind: articleKind(url, section),
           },
-          { ...matches, initiatives: initiativeMatches, government: matchNames(text, matchable.government),
-            president: matchNames(text, matchable.president),
-            local: matchNames(text, matchable.local ?? []),
-          },
+          { ...matches, initiatives: initiativeMatches, ...people },
         );
         stats.matched++;
       } else if (pageUnavailable) {
