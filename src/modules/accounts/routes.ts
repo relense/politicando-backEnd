@@ -40,6 +40,7 @@ import {
   users,
 } from "../../db/schema.js";
 import { ApiError } from "../../errors.js";
+import { renderEmail } from "../../mail/layout.js";
 import { assertPublishable } from "../../moderation/screen.js";
 import { followsOf } from "../../notifications/index.js";
 import { resolveStoryId, resolveStoryIds, withStory } from "../../stories/merge.js";
@@ -208,26 +209,43 @@ export const accountRoutes =
         await settings.mailer({
           to: email,
           subject: "Confirma o teu email no Politicando",
-          text: [
-            "Olá,",
-            "",
-            `Este endereço foi indicado para a conta «${user.username}» no Politicando.`,
-            newsletter ? "Ao confirmares, ficas também inscrito na newsletter semanal." : "",
-            "Para confirmar, abre esta ligação e carrega em «Confirmar»:",
-            "",
-            sitePage("/conta/confirmar-email", verifyToken(settings.secret, user.id, email, Date.now(), newsletter)),
-            "",
-            `A ligação é válida durante ${VERIFY_TTL_HOURS / 24} dias. Com o email confirmado, podes recuperar a conta se te esqueceres da palavra-passe.`,
-            "Se não foste tu, ignora este email: sem confirmação, não acontece nada.",
-          ]
-            .filter((line, i, all) => line !== "" || all[i - 1] !== "")
-            .join("\n"),
+          ...renderEmail(
+            {
+              preheader: `Um clique para confirmares o email da conta «${user.username}».`,
+              heading: "Confirma o teu email",
+              paragraphs: [
+                `Este endereço foi indicado para a conta «${user.username}» no Politicando.`,
+                newsletter
+                  ? "Confirma-o para poderes recuperar a conta se te esqueceres da palavra-passe. Ao confirmares, ficas também inscrito na newsletter semanal."
+                  : "Confirma-o para poderes recuperar a conta se te esqueceres da palavra-passe.",
+              ],
+              button: { label: "Confirmar email", url: sitePage("/conta/confirmar-email", verifyToken(settings.secret, user.id, email, Date.now(), newsletter)) },
+              notes: [
+                `A ligação é válida durante ${VERIFY_TTL_HOURS / 24} dias. Abre a página e carrega em «Confirmar».`,
+                "Se não foste tu, ignora este email: sem confirmação, não acontece nada.",
+              ],
+            },
+            settings.siteUrl,
+          ),
         });
         return true;
       } catch (error) {
         request.log.error(error, "Account email confirmation failed");
         return false;
       }
+    };
+
+    /**
+     * Refuses an address another account has already confirmed. An unconfirmed one doesn't count:
+     * typing someone else's address mustn't block them (the confirmation link settles it).
+     */
+    const assertEmailFree = async (email: string, exceptUserId?: number) => {
+      const [owner] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.email, email), sql`${users.emailConfirmedAt} is not null`))
+        .limit(1);
+      if (owner && owner.id !== exceptUserId) throw new ApiError(409, "email_taken", "Another account already uses this email");
     };
 
     /** Subscribes a confirmed address (or confirms its pending sign-up). */
@@ -296,7 +314,7 @@ export const accountRoutes =
           tags: ["accounts"],
           summary: "Create an account and log in (sets an httpOnly session cookie scoped to /api/v2)",
           description:
-            "`email` is optional (private; confirmed by a link, then it recovers the password). `newsletter: true` needs it and subscribes the same address once confirmed.",
+            "`email` is optional (private; confirmed by a link, then it recovers the password). One another account has confirmed: 409 `email_taken`. `newsletter: true` needs it and subscribes the same address once confirmed.",
           body: z.strictObject({
             username: usernameSchema,
             password: passwordSchema,
@@ -327,7 +345,9 @@ export const accountRoutes =
         const given = request.body.email?.trim() ? normalEmail(request.body.email) : null;
         if ((request.body.email?.trim() && !given) || (newsletter && !given)) throw new ApiError(400, "invalid_email", "That is not a valid email address");
         if (given) requireMail();
+        // After the reCAPTCHA, so finding out which addresses have accounts costs a solved challenge each.
         await checkHuman(recaptchaToken, request);
+        if (given) await assertEmailFree(given);
         let created;
         try {
           [created] = await db
@@ -469,16 +489,19 @@ export const accountRoutes =
             await settings.mailer({
               to: email,
               subject: "Recuperar a tua conta no Politicando",
-              text: [
-                "Olá,",
-                "",
-                `Pediram para mudar a palavra-passe da conta «${user.username}» no Politicando.`,
-                "Para escolheres uma nova, abre esta ligação:",
-                "",
-                sitePage("/conta/nova-palavra-passe", resetToken(settings.secret, user.id, user.passwordHash)),
-                "",
-                `A ligação é válida durante ${RESET_TTL_HOURS} hora e só funciona uma vez. Se não foste tu, ignora este email: a palavra-passe fica igual.`,
-              ].join("\n"),
+              ...renderEmail(
+                {
+                  preheader: `Escolhe uma nova palavra-passe para a conta «${user.username}».`,
+                  heading: "Escolhe uma nova palavra-passe",
+                  paragraphs: [`Pediram para mudar a palavra-passe da conta «${user.username}» no Politicando.`],
+                  button: { label: "Escolher palavra-passe", url: sitePage("/conta/nova-palavra-passe", resetToken(settings.secret, user.id, user.passwordHash)) },
+                  notes: [
+                    `A ligação é válida durante ${RESET_TTL_HOURS} hora e só funciona uma vez.`,
+                    "Se não foste tu, ignora este email: a palavra-passe fica igual.",
+                  ],
+                },
+                settings.siteUrl,
+              ),
             });
           } catch (error) {
             // Same answer either way: a failure here mustn't tell that the address has an account.
@@ -539,7 +562,7 @@ export const accountRoutes =
         schema: {
           tags: ["accounts"],
           summary: "Add or change the account's email: stored unconfirmed and a confirmation link is emailed",
-          description: "The same confirmed address again changes nothing. `newsletter: true` also subscribes it, once confirmed.",
+          description: "The same confirmed address again changes nothing. An address another account has confirmed: 409 `email_taken`. `newsletter: true` also subscribes it, once confirmed.",
           body: z.strictObject({
             email: z.string().max(320),
             newsletter: z
@@ -547,7 +570,7 @@ export const accountRoutes =
               .optional()
               .describe("Subscribe this address too, once confirmed. Left out: kept as chosen before for the same address (\"Reenviar\"), off for a new one"),
           }),
-          response: { 200: z.object({ user: userSchema, emailSent: z.boolean() }), ...errors, 429: errorSchema, 503: errorSchema },
+          response: { 200: z.object({ user: userSchema, emailSent: z.boolean() }), ...errors, 409: errorSchema, 429: errorSchema, 503: errorSchema },
         },
       },
       async (request, reply) => {
@@ -561,6 +584,7 @@ export const accountRoutes =
           if (request.body.newsletter) await subscribeConfirmed(email);
           return { user: (await publicUser(current!)), emailSent: false };
         }
+        await assertEmailFree(email, reader.id);
         // The wish for the newsletter: as given; left out, kept for the same address (a resend) and
         // off for a new one.
         const wanted = request.body.newsletter ?? (current!.email === email ? current!.newsletterWanted : false);

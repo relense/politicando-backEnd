@@ -62,6 +62,10 @@ account and their comments carry their username.
   sets the cookie (they're logged in). With an email, also `emailSent` (whether the confirmation
   went out) and, with the box ticked, `"newsletter": "pending"`. Show "Enviámos-te um email para
   confirmares o endereço" (and the newsletter).
+- 409 `email_taken`: another account has already confirmed that email. Show "Este email já está
+  associado a uma conta. Esqueceste-te da palavra-passe?" with a link to the forgot-password
+  screen. Nothing is created and nobody is logged in. An email another account only typed (never
+  confirmed) doesn't block anyone: whoever confirms it first keeps it.
 - 409 `username_taken`; 400 for a malformed name or a short password, or `invalid_email`;
   403 `recaptcha_failed`; 503 `mail_unavailable` when an email was given but mail is off.
 - 3 sign-ups an hour per IP.
@@ -120,7 +124,7 @@ they forgot.
 | `GET /me` | `{ id, username, createdAt, email, emailConfirmed, askForEmail, newsletter }`, or 401. `newsletter`: `"none"`, `"pending"` or `"confirmed"`. While the email isn't confirmed it's only the account's own choice: `"pending"` if the reader asked for it (register box, `PUT /me/newsletter`, `PUT /me/email` with `newsletter: true`), else `"none"`; it never says whether the address itself is subscribed (it might be someone else's). Show the switch on for `"pending"` with "Confirma o teu email para começares a receber" |
 | `PUT /me/newsletter` | The profile's newsletter switch, on: 200 `{ newsletter, emailSent }`. A confirmed email is `"confirmed"` at once; an unconfirmed one answers `"pending"` (so does `GET /me` from then on), the choice is kept on the account, and the confirmation email goes again, at most every 10 minutes (`emailSent: false` when not); confirming the email subscribes it. 409 `no_email` without an email: offer to add one |
 | `DELETE /me/newsletter` | Switch off: 204, unsubscribes the account's email. With an unconfirmed email it cancels the account's choice, so confirming the email later doesn't subscribe it (whatever link is clicked) |
-| `PUT /me/email` `{ email, newsletter? }` | Add or change the email: 200 `{ user, emailSent }`; a confirmation link is emailed. 5 an hour. `newsletter: true` subscribes the address once confirmed, `false` doesn't. Left out, the earlier choice is kept for the same address (use this for "Reenviar") and is off for a new address. Send the add/change form's box as a real `true`/`false`. Changing away from a subscribed address leaves that address subscribed (its emails carry an unsubscribe link) |
+| `PUT /me/email` `{ email, newsletter? }` | Add or change the email: 200 `{ user, emailSent }`; a confirmation link is emailed. 5 an hour. `newsletter: true` subscribes the address once confirmed, `false` doesn't. Left out, the earlier choice is kept for the same address (use this for "Reenviar") and is off for a new address. Send the add/change form's box as a real `true`/`false`. Changing away from a subscribed address leaves that address subscribed (its emails carry an unsubscribe link). 409 `email_taken` when another account has already confirmed that address ("Este email já está associado a outra conta") |
 | `DELETE /me/email` | 204, removes it (a newsletter subscription stays, with its own unsubscribe link) |
 | `POST /me/email/remind-later` | 204, "Agora não": `askForEmail` is false for 30 days |
 | `PUT /me/password` `{ current, new }` | 204; logs out every other session. 401 if `current` is wrong |

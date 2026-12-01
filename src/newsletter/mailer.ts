@@ -4,6 +4,8 @@ export interface MailMessage {
   to: string;
   subject: string;
   text: string;
+  /** The designed version (src/mail/layout.ts); clients that can't show it fall back to `text`. */
+  html?: string;
   headers?: Record<string, string>;
 }
 
