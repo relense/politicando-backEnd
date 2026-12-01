@@ -12,6 +12,7 @@ import { corrections, feedbackMessages } from "../../db/schema.js";
 import { ApiError, notFound } from "../../errors.js";
 import { purgeFeedback } from "../../feedback/purge.js";
 import { notify } from "../../notifications/index.js";
+import { renderEmail } from "../../mail/layout.js";
 import type { Mailer } from "../../newsletter/mailer.js";
 import type { RecaptchaVerifier } from "../comments/recaptcha.js";
 import { errorSchema } from "../shared.js";
@@ -108,6 +109,8 @@ export interface FeedbackRouteOptions {
   verifyRecaptcha: RecaptchaVerifier;
   /** To answer readers by email from the admin; without it, answers are noted, not sent. */
   mailer: Mailer | null;
+  /** The website, linked from the email's header and footer. */
+  siteUrl?: string;
   limitPerHour: number;
 }
 
@@ -117,7 +120,7 @@ type CorrectionRow = typeof corrections.$inferSelect;
 const presentCorrection = (row: CorrectionRow) => ({ id: row.id, status: row.status, date: row.date, area: row.area, title: row.title, url: row.url });
 
 export const feedbackRoutes =
-  ({ db, verifyRecaptcha, mailer, limitPerHour }: FeedbackRouteOptions): FastifyPluginAsyncZod =>
+  ({ db, verifyRecaptcha, mailer, siteUrl = "https://www.politicando.pt", limitPerHour }: FeedbackRouteOptions): FastifyPluginAsyncZod =>
   async (app) => {
     const requireAdmin = adminGuard(db);
     await app.register(multipart, {
@@ -444,7 +447,15 @@ export const feedbackRoutes =
           await mailer({
             to: before.email,
             subject: "Resposta à tua mensagem para o Politicando",
-            text: `${reply}\n\n— A equipa do Politicando\n\n---\nA tua mensagem:\n${before.message}`,
+            ...renderEmail(
+              {
+                preheader: reply.replace(/\s+/g, " ").slice(0, 120),
+                heading: "Resposta à tua mensagem",
+                paragraphs: [reply, "— A equipa do Politicando"],
+                quote: { label: "A tua mensagem:", text: before.message },
+              },
+              siteUrl,
+            ),
           });
         }
         const [after] = await db

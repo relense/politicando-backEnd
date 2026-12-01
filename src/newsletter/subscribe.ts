@@ -2,6 +2,7 @@ import { and, eq, isNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import { newsletterSubscribers } from "../db/schema.js";
+import { renderEmail } from "../mail/layout.js";
 import type { Mailer } from "./mailer.js";
 import { CONFIRM_TTL_DAYS, createToken } from "./tokens.js";
 
@@ -67,18 +68,20 @@ export const requestSubscription = async (db: Db, settings: NewsletterSettings, 
     await settings.mailer({
       to: email,
       subject: "Confirma a tua inscrição na newsletter do Politicando",
-      text: [
-        "Olá,",
-        "",
-        "Recebemos um pedido para inscrever este endereço na newsletter do Politicando.",
-        "Para confirmar, abre esta ligação e carrega em «Confirmar»:",
-        "",
-        confirmPage(settings, createToken(settings.secret, "confirm", email)),
-        "",
-        `A ligação é válida durante ${CONFIRM_TTL_DAYS} dias. Se não foste tu, ignora este email: sem confirmação, o endereço é apagado.`,
-        "",
-        `Para não receberes mais nada: ${unsubscribePage(settings, unsubscribeToken)}`,
-      ].join("\n"),
+      ...renderEmail(
+        {
+          preheader: "Falta um clique para começares a receber a newsletter semanal.",
+          heading: "Confirma a tua inscrição",
+          paragraphs: ["Recebemos um pedido para inscrever este endereço na newsletter semanal do Politicando."],
+          button: { label: "Confirmar inscrição", url: confirmPage(settings, createToken(settings.secret, "confirm", email)) },
+          notes: [
+            `A ligação é válida durante ${CONFIRM_TTL_DAYS} dias. Abre a página e carrega em «Confirmar».`,
+            "Se não foste tu, ignora este email: sem confirmação, o endereço é apagado.",
+          ],
+          unsubscribeUrl: unsubscribePage(settings, unsubscribeToken),
+        },
+        settings.siteUrl,
+      ),
       headers: { "List-Unsubscribe": `<${oneClickUnsubscribe(settings, unsubscribeToken)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
     });
   } catch (error) {

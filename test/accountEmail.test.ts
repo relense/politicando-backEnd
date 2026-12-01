@@ -107,6 +107,34 @@ describe("an account's email", () => {
     expect(ana.status).toBe(201);
   });
 
+  it("once confirmed, can't be used to sign up again or be added to another account", async () => {
+    await register({ email: "ana@example.pt" });
+    await call("POST", "/auth/email/confirm", { token: tokenIn(sent[0]!, "/conta/confirmar-email") });
+    sent.length = 0;
+
+    // In any case or spacing: the address is compared as stored (trimmed, lowercase).
+    const again = await call("POST", "/auth/register", { username: "rui", password: "palavra-passe", recaptchaToken: "t", email: " ANA@example.pt" });
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe("email_taken");
+    expect(again.cookie).toBeUndefined();
+    expect((await db.select().from(users)).map((u) => u.username)).toEqual(["ana"]);
+
+    const rui = await call("POST", "/auth/register", { username: "rui", password: "palavra-passe", recaptchaToken: "t" });
+    const added = await call("PUT", "/me/email", { email: "ana@example.pt" }, rui.cookie);
+    expect(added.status).toBe(409);
+    expect(added.body.error.code).toBe("email_taken");
+    expect((await call("GET", "/me", undefined, rui.cookie)).body.email).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  it("goes back to being free when its account lets it go", async () => {
+    const ana = await register({ email: "ana@example.pt" });
+    await call("POST", "/auth/email/confirm", { token: tokenIn(sent[0]!, "/conta/confirmar-email") });
+    expect((await call("DELETE", "/me/email", undefined, ana.cookie)).status).toBe(204);
+    const rui = await call("POST", "/auth/register", { username: "rui", password: "palavra-passe", recaptchaToken: "t", email: "ana@example.pt" });
+    expect(rui.status).toBe(201);
+  });
+
   it("refuses forged and expired confirmation tokens", async () => {
     const { body } = await register({ email: "ana@example.pt" });
     expect((await call("POST", "/auth/email/confirm", { token: "abc.def" })).status).toBe(400);

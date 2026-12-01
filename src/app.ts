@@ -274,7 +274,7 @@ export const buildApp = async ({
       await api.register(editorialRoutes(db, { voteSecret: forumSecret, revalidate }));
       await api.register(publishRoutes(db, publishKeys, { apiUrl: publicApiUrl, revalidate }));
       await api.register(agendaRoutes(db));
-      await api.register(feedbackRoutes({ db, verifyRecaptcha, mailer, limitPerHour: feedbackLimitPerHour }));
+      await api.register(feedbackRoutes({ db, verifyRecaptcha, mailer, siteUrl: newsletter?.siteUrl, limitPerHour: feedbackLimitPerHour }));
       await api.register(seoRoutes(db));
       await api.register(placeRoutes(db));
       await api.register(localOfficialRoutes(db));
