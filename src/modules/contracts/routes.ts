@@ -2,6 +2,7 @@ import { type SQL, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { CONTRACTS_DATASET_URL, PROCEDURES, type ProcedureKind, baseContractUrl } from "../../contracts/base.js";
+import { isPersonNif, partyStatsFor, type PartyStats } from "../../contracts/partyStats.js";
 import type { Db } from "../../db/client.js";
 import { ApiError, notFound } from "../../errors.js";
 import { errorSchema } from "../shared.js";
@@ -26,6 +27,11 @@ const filtersSchema = z.object({
   from: z.iso.date().optional().describe("Published on or after"),
   to: z.iso.date().optional().describe("Published on or before"),
   minPrice: z.coerce.number().min(0).optional().describe("Price in euros, without VAT"),
+  cpv: z
+    .string()
+    .regex(/^(?:\d{2}|\d{8}(?:-\d)?)$/)
+    .optional()
+    .describe('Main CPV: a division (first 2 digits, "72") or a full code ("72000000-5" or "72000000")'),
 });
 type Filters = z.infer<typeof filtersSchema>;
 
@@ -39,6 +45,9 @@ const conditionsOf = (f: Filters): SQL => {
   if (f.from) parts.push(sql`c.published_at >= ${f.from}::date`);
   if (f.to) parts.push(sql`c.published_at <= ${f.to}::date`);
   if (f.minPrice !== undefined) parts.push(sql`c.price >= ${f.minPrice}`);
+  // The same expressions as contracts_cpv_division_idx and contracts_cpv_code_idx.
+  if (f.cpv?.length === 2) parts.push(sql`left(c.cpv, 2) = ${f.cpv}`);
+  else if (f.cpv) parts.push(sql`split_part(c.cpv, '-', 1) = ${f.cpv.slice(0, 8)}`);
   return sql.join(parts, sql` and `);
 };
 
@@ -57,6 +66,7 @@ const summarySchema = z.object({
   price: z.number().describe("Euros, without VAT"),
   publishedAt: z.string(),
   signedAt: z.string().nullable(),
+  cpv: z.object({ code: z.string(), description: z.string().nullable() }).nullable().describe("Main EU procurement category"),
   entities: z.array(partySchema).describe("Public bodies that awarded it (usually one)"),
   suppliers: z.array(partySchema).describe("Who it went to"),
   places: z.array(z.string()).describe('Where it is carried out, as published: "Portugal, Coimbra, Coimbra"'),
@@ -65,7 +75,7 @@ const summarySchema = z.object({
 
 type Row = {
   id: string; object: string; procedure_kind: ProcedureKind; procedure: string; contract_types: string[]; price: number;
-  published_at: string; signed_at: string | null; places: string[];
+  published_at: string; signed_at: string | null; places: string[]; cpv: string | null; cpv_description: string | null;
 };
 
 const cursorSchema = z.object({ v: z.union([z.string(), z.number()]), id: z.string() });
@@ -85,6 +95,21 @@ const groupSchema = z.object({
   label: z.string(),
   count: z.number(),
   total: z.number().describe("Sum of prices, euros without VAT"),
+});
+
+const totalsSchema = z.object({ count: z.number(), total: z.number() });
+const sideSchema = z.object({
+  count: z.number(),
+  total: z.number(),
+  directAwards: z.number().describe("Ajustes diretos, simplified ones included"),
+  directAwardTotal: z.number().describe("Euros in those ajustes diretos"),
+  byProcedure: z.array(totalsSchema.extend({ kind: z.enum(procedureKinds), label: z.string() })).describe("Biggest total first"),
+  byYear: z.array(totalsSchema.extend({ year: z.number() })).describe("By signing date (publication date when there is none), oldest first; years we imported"),
+  byCpv: z
+    .array(totalsSchema.extend({ division: z.string().nullable().describe("The main CPV's first 2 digits; null without one") }))
+    .describe("Biggest total first"),
+  consortium: totalsSchema.describe("Contracts with more than one supplier, each counted in full"),
+  counterparts: z.array(groupSchema),
 });
 
 const statsBy = z.enum(["year", "month", "procedure", "entity", "supplier", "municipality", "district"]);
@@ -171,6 +196,7 @@ export const contractRoutes =
         price: r.price,
         publishedAt: r.published_at,
         signedAt: r.signed_at,
+        cpv: r.cpv ? { code: r.cpv, description: r.cpv_description } : null,
         entities: parties.get(r.id)?.entities ?? [],
         suppliers: parties.get(r.id)?.suppliers ?? [],
         places: r.places,
@@ -179,7 +205,7 @@ export const contractRoutes =
     };
 
     const summaryColumns = sql`c.id, c.object, c.procedure_kind, c.procedure, c.contract_types, c.price,
-      c.published_at::text as published_at, c.signed_at::text as signed_at, c.places`;
+      c.published_at::text as published_at, c.signed_at::text as signed_at, c.places, c.cpv, c.cpv_description`;
 
     app.get(
       "/contracts",
@@ -335,8 +361,9 @@ export const contractRoutes =
             200: z.object({
               nif: z.string(),
               name: z.string().describe("The name it most often appears under"),
-              asEntity: z.object({ count: z.number(), total: z.number(), directAwards: z.number(), counterparts: z.array(groupSchema) }),
-              asSupplier: z.object({ count: z.number(), total: z.number(), directAwards: z.number(), counterparts: z.array(groupSchema) }),
+              person: z.boolean().describe("A private individual (by the NIF: 1, 2, 3 or 45): show only the list"),
+              asEntity: sideSchema,
+              asSupplier: sideSchema,
               latest: z.array(summarySchema).describe("Its newest contracts, either side"),
             }),
             400: errorSchema,
@@ -353,29 +380,35 @@ export const contractRoutes =
     );
 
     async function partyOf(nif: string) {
-      const names = await db.execute<{ name: string }>(sql`
-        select name from contract_parties where nif = ${nif} group by name order by count(*) desc limit 1`);
-      const name = names.rows[0]?.name;
-      if (!name) return null;
+      const names = await db.execute<{ name: string; country: string | null }>(sql`
+        select name, (select mode() within group (order by country) from contract_parties where nif = ${nif}) as country
+        from contract_parties where nif = ${nif} group by name order by count(*) desc limit 1`);
+      const found = names.rows[0];
+      if (!found) return null;
+      const { name } = found;
+      const stats = await partyStatsFor(db, nif);
 
       const side = async (role: "entity" | "supplier") => {
         const other = role === "entity" ? "supplier" : "entity";
-        const [totals, counterparts] = await Promise.all([
-          db.execute<{ count: number; total: number; direct: number }>(sql`
-            select count(*)::int as count, round(coalesce(sum(c.price), 0)::numeric, 2)::float8 as total,
-              count(*) filter (where c.procedure_kind in ('direct_award', 'direct_award_simplified'))::int as direct
-            from contract_parties p join contracts c on c.id = p.contract_id
-            where p.nif = ${nif} and p.role = ${role}`),
-          db.execute<z.infer<typeof groupSchema>>(sql`
-            select o.nif as key, max(o.name) as label, count(*)::int as count, round(coalesce(sum(c.price), 0)::numeric, 2)::float8 as total
-            from contract_parties p
-            join contracts c on c.id = p.contract_id
-            join contract_parties o on o.contract_id = p.contract_id and o.role = ${other} and o.nif <> ''
-            where p.nif = ${nif} and p.role = ${role}
-            group by o.nif order by total desc, key limit 10`),
-        ]);
-        const t = totals.rows[0]!;
-        return { count: t.count, total: t.total, directAwards: t.direct, counterparts: counterparts.rows };
+        const counterparts = await db.execute<z.infer<typeof groupSchema>>(sql`
+          select o.nif as key, max(o.name) as label, count(*)::int as count, round(coalesce(sum(c.price), 0)::numeric, 2)::float8 as total
+          from contract_parties p
+          join contracts c on c.id = p.contract_id
+          join contract_parties o on o.contract_id = p.contract_id and o.role = ${other} and o.nif <> ''
+          where p.nif = ${nif} and p.role = ${role}
+          group by o.nif order by total desc, key limit 10`);
+        const s: PartyStats | undefined = stats.find((x) => x.role === role);
+        return {
+          count: s?.count ?? 0,
+          total: s?.total ?? 0,
+          directAwards: s?.directAwards ?? 0,
+          directAwardTotal: s?.directAwardTotal ?? 0,
+          byProcedure: (s?.byProcedure ?? []).map((p) => ({ kind: p.kind as ProcedureKind, label: procedureLabel(p.kind), count: p.count, total: p.total })),
+          byYear: s?.byYear ?? [],
+          byCpv: s?.byCpv ?? [],
+          consortium: { count: s?.consortiumCount ?? 0, total: s?.consortiumTotal ?? 0 },
+          counterparts: counterparts.rows,
+        };
       };
 
       const [asEntity, asSupplier, latest] = await Promise.all([
@@ -386,7 +419,8 @@ export const contractRoutes =
           where c.id in (select contract_id from contract_parties where nif = ${nif})
           order by c.published_at desc nulls last, c.id desc nulls last limit 10`),
       ]);
-      return { nif, name, asEntity, asSupplier, latest: await summaries(latest.rows) };
+      const person = isPersonNif(nif) && (found.country === null || found.country === "PRT");
+      return { nif, name, person, asEntity, asSupplier, latest: await summaries(latest.rows) };
     }
 
     app.get(
@@ -402,7 +436,6 @@ export const contractRoutes =
               procedureExplained: z.string().describe("What this kind of procedure means, in plain Portuguese"),
               basePrice: z.number().nullable().describe("The procedure's base price"),
               effectivePrice: z.number().nullable().describe("What was actually paid, once the contract closed"),
-              cpv: z.object({ code: z.string(), description: z.string().nullable() }).nullable().describe("EU procurement category"),
               deadlineDays: z.number().nullable(),
               municipalities: z.array(z.object({ key: z.string(), name: z.string() })),
               legalBasis: z.string().nullable(),
@@ -421,12 +454,11 @@ export const contractRoutes =
       async (request) => {
         const rows = await db.execute<
           Row & {
-            description: string | null; base_price: number | null; effective_price: number | null; cpv: string | null;
-            cpv_description: string | null; deadline_days: number | null; place_keys: string[]; legal_basis: string | null;
+            description: string | null; base_price: number | null; effective_price: number | null; deadline_days: number | null; place_keys: string[]; legal_basis: string | null;
             direct_award_reason: string | null; framework_agreement: string | null; centralized: boolean | null;
             invited: number | null; documents_url: string | null; status: string | null;
           }
-        >(sql`select ${summaryColumns}, c.description, c.base_price, c.effective_price, c.cpv, c.cpv_description,
+        >(sql`select ${summaryColumns}, c.description, c.base_price, c.effective_price,
             c.deadline_days, c.place_keys, c.legal_basis, c.direct_award_reason, c.framework_agreement, c.centralized,
             c.invited, c.documents_url, c.status
           from contracts c where c.id = ${request.params.id}`);
@@ -446,7 +478,6 @@ export const contractRoutes =
           procedureExplained: procedureByKind.get(row.procedure_kind)?.plain ?? "",
           basePrice: row.base_price,
           effectivePrice: row.effective_price,
-          cpv: row.cpv ? { code: row.cpv, description: row.cpv_description } : null,
           deadlineDays: row.deadline_days,
           municipalities,
           legalBasis: row.legal_basis,

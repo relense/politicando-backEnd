@@ -10,8 +10,8 @@ databases:
     region: frankfurt
     postgresMajorVersion: "17"
     plan: basic-1gb
-    # About 1.1 GB today, nearly all public contracts, which grow every week.
-    diskSizeGB: 5
+    # Nearly all public contracts, which grow every week: about 5.6 GB with BASE from 2012.
+    diskSizeGB: 10
 
 services:
   - type: web

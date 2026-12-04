@@ -895,6 +895,9 @@ export const contracts = pgTable(
     index("contracts_procedure_idx").on(table.procedureKind, table.publishedAt.desc()),
     index("contracts_place_keys_idx").using("gin", table.placeKeys),
     index("contracts_search_idx").using("gin", sql`to_tsvector('portuguese', ${table.object})`),
+    // GET /contracts?cpv=: a CPV division (first 2 digits) or a full code (8 digits, without the check digit).
+    index("contracts_cpv_division_idx").on(sql`left(${table.cpv}, 2)`, table.publishedAt.desc(), table.id.desc()),
+    index("contracts_cpv_code_idx").on(sql`split_part(${table.cpv}, '-', 1)`, table.publishedAt.desc(), table.id.desc()),
   ],
 );
 
@@ -916,6 +919,32 @@ export const contractParties = pgTable(
     primaryKey({ columns: [table.contractId, table.role, table.position] }),
     index("contract_parties_nif_idx").on(table.nif, table.role),
   ],
+);
+
+/**
+ * Each party's contract totals, one row per NIF and side, recomputed after every weekly import
+ * (src/contracts/partyStats.ts): a big public body has tens of thousands of contracts.
+ */
+export const contractPartyStats = pgTable(
+  "contract_party_stats",
+  {
+    nif: text().notNull(),
+    role: text().$type<"entity" | "supplier">().notNull(),
+    count: integer().notNull(),
+    total: doublePrecision().notNull(),
+    directAwards: integer("direct_awards").notNull(),
+    directAwardTotal: doublePrecision("direct_award_total").notNull(),
+    /** [{ kind, count, total }], biggest total first. */
+    byProcedure: jsonb("by_procedure").$type<{ kind: string; count: number; total: number }[]>().notNull(),
+    /** [{ year, count, total }], by signing date (publication date when there is none), oldest first. */
+    byYear: jsonb("by_year").$type<{ year: number; count: number; total: number }[]>().notNull(),
+    /** [{ division, count, total }]: the main CPV's first 2 digits, null without one; biggest total first. */
+    byCpv: jsonb("by_cpv").$type<{ division: string | null; count: number; total: number }[]>().notNull(),
+    /** Contracts with more than one supplier. */
+    consortiumCount: integer("consortium_count").notNull(),
+    consortiumTotal: doublePrecision("consortium_total").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.nif, table.role] })],
 );
 
 /** Which yearly BASE files were imported, so the weekly job skips files that haven't changed. */
