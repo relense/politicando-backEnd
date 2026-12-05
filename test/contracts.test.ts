@@ -2,6 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { parseContract, parseResources, placeMatcher, procedureKind, type StoredPlace } from "../src/contracts/base.js";
 import { importContracts } from "../src/contracts/import.js";
+import { refreshPartyStats } from "../src/contracts/partyStats.js";
 import { contractImports, places } from "../src/db/schema.js";
 import { createTestDb, resetDb } from "./helpers.js";
 
@@ -240,6 +241,15 @@ describe("contract routes", () => {
     expect(await ids("q=escola")).toEqual(["100", "102", "101"]);
     expect(await ids("q=limpeza")).toEqual(["102"]);
     expect(await ids("from=2026-01-01&minPrice=50000")).toEqual(["100"]);
+    // The main CPV: a division (first 2 digits) or a full code, with or without its check digit.
+    expect(await ids("cpv=55")).toEqual(["100", "102", "101"]);
+    expect(await ids("cpv=55524000")).toEqual(["100", "102", "101"]);
+    expect(await ids("cpv=55524000-9&procedure=public_tender")).toEqual(["101"]);
+    expect(await ids("cpv=72")).toEqual([]);
+    expect((await get("/contracts?cpv=7")).status).toBe(400);
+    expect((await get("/contracts?limit=1")).body.items[0].cpv).toEqual({
+      code: "55524000-9", description: "Serviços de fornecimento de refeições para escolas",
+    });
     expect((await get("/contracts?cursor=nope")).status).toBe(400);
   });
 
@@ -293,5 +303,49 @@ describe("contract routes", () => {
     expect(body.asSupplier.counterparts[0]).toMatchObject({ key: "506804240", total: 2_000_000 });
     expect(body.latest).toHaveLength(3);
     expect((await get("/contracts/parties/000")).status).toBe(404);
+  });
+
+  it("breaks a party's contracts down by procedure, year, CPV and consortium", async () => {
+    const supplierSide = {
+      count: 3,
+      total: 2_916_352.76,
+      directAwards: 2,
+      directAwardTotal: 916_352.76,
+      byProcedure: [
+        { kind: "public_tender", label: "Concurso público", count: 1, total: 2_000_000 },
+        { kind: "direct_award", label: "Ajuste direto", count: 2, total: 916_352.76 },
+      ],
+      // Only 2026 is imported: the contract signed in 2025 is left out, as in /contracts/stats?by=year.
+      byYear: [{ year: 2026, count: 2, total: 916_352.76 }],
+      byCpv: [{ division: "55", count: 3, total: 2_916_352.76 }],
+      consortium: { count: 0, total: 0 },
+    };
+    // Before the first refresh it's computed on the spot; after it, read from contract_party_stats.
+    expect((await get("/contracts/parties/501426230")).body).toMatchObject({ person: false, asSupplier: supplierSide });
+    expect(await refreshPartyStats(db)).toBe(3); // Coimbra and Lagoa as entities, ICA as supplier
+    expect((await get("/contracts/parties/501426230")).body.asSupplier).toMatchObject(supplierSide);
+
+    // Two suppliers and no CPV: each supplier counts it in full.
+    await importContracts(db, stream([record({
+      idcontrato: "103", precoContratual: 500, CPV: [],
+      adjudicatarios: [
+        { nifEntContrato: "501426230", descEntContrato: "ICA - Indústria e Comércio Alimentar, S.A.", codPaisEntContrato: "PRT" },
+        { nifEntContrato: "212345678", descEntContrato: "Maria Exemplo", codPaisEntContrato: "PRT" },
+      ],
+    })]));
+    // Precomputed: unchanged until the next refresh.
+    expect((await get("/contracts/parties/501426230")).body.asSupplier.count).toBe(3);
+    await refreshPartyStats(db);
+    await db.update(contractImports).set({ importedAt: new Date() });
+    const ica = (await get("/contracts/parties/501426230")).body.asSupplier;
+    expect(ica).toMatchObject({ count: 4, consortium: { count: 1, total: 500 } });
+    expect(ica.byCpv).toEqual([{ division: "55", count: 3, total: 2_916_352.76 }, { division: null, count: 1, total: 500 }]);
+    const coimbra = (await get("/contracts/parties/506415082")).body.asEntity;
+    expect(coimbra).toMatchObject({ count: 3, directAwards: 3, directAwardTotal: 916_852.76, consortium: { count: 1, total: 500 } });
+
+    // A personal NIF (1, 2, 3 or 45): the page shows only the list.
+    expect((await get("/contracts/parties/212345678")).body).toMatchObject({
+      person: true, asSupplier: { count: 1, total: 500, consortium: { count: 1, total: 500 } },
+    });
   });
 });

@@ -5,7 +5,7 @@ import type { Db } from "../../db/client.js";
 import { articleLocalOfficials, articles, folded } from "../../db/schema.js";
 import { properName } from "../../elections/candidates.js";
 import { partiesInList } from "../../elections/mai.js";
-import { notFound } from "../../errors.js";
+import { ApiError, notFound } from "../../errors.js";
 import { shortName } from "../../places/localOfficials.js";
 import { articleColumns, articleSchema, escapeLike, foldText, visibleArticle } from "../articles/routes.js";
 import { errorSchema } from "../shared.js";
@@ -62,6 +62,23 @@ const searchItemSchema = z.object({
   election: z.string(),
 });
 
+/*
+ * A search page's cursor: the last item's place in the order (best match first), with ties broken by
+ * the seat itself (place, list, position), so no one is skipped or shown twice.
+ */
+const searchCursorSchema = z.tuple([
+  z.number().int(), z.number().int(), z.number().int(), z.number().int(), z.string(), z.string(), z.string(), z.string(), z.number().int(),
+]);
+type SearchCursor = z.infer<typeof searchCursorSchema>;
+const encodeSearchCursor = (cursor: SearchCursor) => Buffer.from(JSON.stringify(cursor)).toString("base64url");
+const decodeSearchCursor = (value: string) => {
+  try {
+    return searchCursorSchema.parse(JSON.parse(Buffer.from(value, "base64url").toString()));
+  } catch {
+    throw new ApiError(400, "invalid_cursor", "The cursor is not valid");
+  }
+};
+
 /** Words of the query, folded as the names are (capitals, no accents). */
 const nameWords = (q: string) => [...new Set(foldText(q).toUpperCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean))].slice(0, 10);
 
@@ -77,14 +94,23 @@ export const localOfficialRoutes =
           querystring: z.object({
             q: z.string().trim().min(3).max(200).describe("Every word must appear in the name, ignoring case and accents; parts of words count"),
             limit: z.coerce.number().int().min(1).max(50).default(10),
+            cursor: z.string().max(1000).optional().describe("nextCursor from the previous page"),
           }),
-          response: { 200: z.object({ items: z.array(searchItemSchema), total: z.number() }), 400: errorSchema },
+          response: {
+            200: z.object({
+              items: z.array(searchItemSchema),
+              total: z.number().describe("Every match, not just this page"),
+              nextCursor: z.string().nullable().describe("Pass as ?cursor= for the next page; null on the last page"),
+            }),
+            400: errorSchema,
+          },
         },
       },
       async (request) => {
-        const { q, limit } = request.query;
+        const { q, limit, cursor } = request.query;
+        const after = cursor === undefined ? undefined : decodeSearchCursor(cursor);
         const words = nameWords(q);
-        if (!words.length) return { items: [], total: 0 };
+        if (!words.length) return { items: [], total: 0, nextCursor: null };
         // Names padded with spaces and with punctuation as spaces, to tell whole words and word starts apart.
         const padded = sql`' ' || regexp_replace(${folded(sql`e.name`)}, '[^A-Z0-9]+', ' ', 'g') || ' '`;
         const matches = sql.join(words.map((w) => sql`${folded(sql`e.name`)} like ${`%${escapeLike(w)}%`}`), sql` and `);
@@ -100,6 +126,7 @@ export const localOfficialRoutes =
           name: string; organ: "CM" | "AM" | "AF"; presides: boolean; place_key: string; place_name: string; place_level: string;
           municipality_key: string | null; municipality_name: string | null; list: string; label: string; official_id: string | null;
           election_id: string; total: number;
+          k_score: number; k_presides: number; k_organ: number; k_length: number; position: number;
         }>(sql`
           with latest as (
             select s.election_id from local_elected_sources s join elections el on el.id = s.election_id order by el.date desc limit 1
@@ -123,20 +150,34 @@ export const localOfficialRoutes =
             where coalesce(r.mandates, 0) > 0
               and r.mandates = (select count(*) from local_elected x
                 where x.election_id = h.election_id and x.place_key = h.place_key and x.organ = h.organ and x.list = h.list)
+          ),
+          -- Sorted by plain columns, all ascending, so the cursor can be one row comparison.
+          listed as (
+            select s.name, s.organ, s.presides, p.key as place_key, p.name as place_name, p.level as place_level,
+              m.key as municipality_key, m.name as municipality_name, s.list, coalesce(s.result_label, l.name, s.list) as label,
+              case when s.presides and s.organ = 'CM' then o.id end as official_id, s.election_id, s.position,
+              (count(*) over ())::int as total,
+              -s.score as k_score, case when s.presides then 0 else 1 end as k_presides,
+              array_position(array['CM', 'AM', 'AF'], s.organ) as k_organ, length(s.name) as k_length
+            from shown s
+            join places p on p.key = s.place_key
+            left join places m on m.key = p.parent_key and p.level = 'parish'
+            left join election_lists l on l.election_id = s.election_id and l.list = s.list
+            left join local_officials o on o.election_id = s.election_id and o.place_key = s.place_key and o.list = s.list
           )
-          select s.name, s.organ, s.presides, p.key as place_key, p.name as place_name, p.level as place_level,
-            m.key as municipality_key, m.name as municipality_name, s.list, coalesce(s.result_label, l.name, s.list) as label,
-            case when s.presides and s.organ = 'CM' then o.id end as official_id, s.election_id,
-            (count(*) over ())::int as total
-          from shown s
-          join places p on p.key = s.place_key
-          left join places m on m.key = p.parent_key and p.level = 'parish'
-          left join election_lists l on l.election_id = s.election_id and l.list = s.list
-          left join local_officials o on o.election_id = s.election_id and o.place_key = s.place_key and o.list = s.list
-          order by s.score desc, s.presides desc, array_position(array['CM', 'AM', 'AF'], s.organ), length(s.name), s.name, p.name
-          limit ${limit}`);
+          select * from listed
+          where ${
+            after
+              ? sql`(k_score, k_presides, k_organ, k_length, name, place_name, place_key, list, position) >
+                  (${after[0]}::int, ${after[1]}::int, ${after[2]}::int, ${after[3]}::int, ${after[4]}::text, ${after[5]}::text, ${after[6]}::text, ${after[7]}::text, ${after[8]}::int)`
+              : sql`true`
+          }
+          order by k_score, k_presides, k_organ, k_length, name, place_name, place_key, list, position
+          limit ${limit + 1}`);
+        const page = rows.rows.slice(0, limit);
+        const last = page.at(-1);
         return {
-          items: rows.rows.map((r) => ({
+          items: page.map((r) => ({
             name: properName(r.name),
             organ: r.organ,
             role: r.presides ? ("presidente" as const) : null,
@@ -149,6 +190,10 @@ export const localOfficialRoutes =
             election: r.election_id,
           })),
           total: rows.rows[0]?.total ?? 0,
+          nextCursor:
+            rows.rows.length > limit && last
+              ? encodeSearchCursor([last.k_score, last.k_presides, last.k_organ, last.k_length, last.name, last.place_name, last.place_key, last.list, last.position])
+              : null,
         };
       },
     );

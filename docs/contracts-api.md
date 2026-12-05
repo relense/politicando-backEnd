@@ -36,6 +36,7 @@ combined with AND:
 | `q` | Words in the contract's object (Portuguese stemming: "escola" finds "escolas") |
 | `from`, `to` | Publication date range, `YYYY-MM-DD` |
 | `minPrice` | Minimum price, euros |
+| `cpv` | The main CPV: a division (first 2 digits, `72`) or a full code (`72000000-5`, or `72000000` without the check digit). For "similar contracts": `cpv=<this contract's cpv.code>` |
 
 ## GET /contracts
 
@@ -54,6 +55,7 @@ first), `limit` (1-50, default 20), `cursor` (the previous page's `nextCursor`; 
       "price": 906352.76,
       "publishedAt": "2026-10-26",
       "signedAt": "2026-09-11",
+      "cpv": { "code": "55524000-9", "description": "Serviços de fornecimento de refeições para escolas" },
       "entities": [{ "nif": "506415082", "name": "Município de Coimbra" }],
       "suppliers": [{ "nif": "501426230", "name": "ICA - Indústria e Comércio Alimentar, S.A." }],
       "places": ["Portugal, Coimbra, Coimbra"],
@@ -66,6 +68,8 @@ first), `limit` (1-50, default 20), `cursor` (the previous page's `nextCursor`; 
 
 - `nif` is `""` when BASE doesn't publish one. That's common for private individuals. Don't
   link those to `/contracts/parties`.
+- `cpv`: the main EU procurement category, the same object as on `GET /contracts/:id`; `null`
+  for the few contracts without one. Its division is `cpv.code.slice(0, 2)`.
 - `entities` usually has one item; joint purchases have several. `suppliers` can be empty or
   have several.
 
@@ -144,18 +148,41 @@ One NIF, which can be a public body, a company or both:
 {
   "nif": "506415082",
   "name": "Município de Coimbra",
+  "person": false,
   "asEntity": {
-    "count": 1023, "total": 169359370.53, "directAwards": 479,
+    "count": 1023, "total": 169359370.53,
+    "directAwards": 479, "directAwardTotal": 4100000,
+    "byProcedure": [{ "kind": "direct_award", "label": "Ajuste direto", "count": 476, "total": 4000000 }],
+    "byYear": [{ "year": 2025, "count": 40, "total": 2300000 }],
+    "byCpv": [{ "division": "45", "count": 30, "total": 9000000 }, { "division": null, "count": 1, "total": 1200 }],
+    "consortium": { "count": 3, "total": 500000 },
     "counterparts": [{ "key": "502519533", "label": "TECNORÉM - Engenharia e Construções, S.A", "count": 1, "total": 35688997.2 }]
   },
-  "asSupplier": { "count": 0, "total": 0, "directAwards": 0, "counterparts": [] },
+  "asSupplier": {
+    "count": 0, "total": 0, "directAwards": 0, "directAwardTotal": 0,
+    "byProcedure": [], "byYear": [], "byCpv": [], "consortium": { "count": 0, "total": 0 }, "counterparts": []
+  },
   "latest": [ /* up to 10 contract summaries, newest first */ ]
 }
 ```
 
 - `counterparts`: the top 10 on the other side (suppliers it paid, or bodies that paid it), by
   total.
-- `directAwards`: how many of its contracts were ajustes diretos (simplified ones included).
+- `directAwards`, `directAwardTotal`: how many of its contracts were ajustes diretos (simplified
+  ones included), and their euros.
+- `byProcedure`: every procedure kind it has, biggest total first, with the same `label` as
+  `/contracts/procedures`. Direct awards and simplified ones are separate kinds here.
+- `byYear`: by signing date (publication date when there is none), oldest first. Only the years
+  we imported (`years` in `/contracts/stats`), so it can add up to slightly less than `count`.
+- `byCpv`: by the main CPV's division (first 2 digits), biggest total first; `division: null`
+  for contracts without a CPV.
+- `consortium`: its contracts with more than one supplier. Each supplier counts the full price,
+  as everywhere else.
+- `person`: `true` for a private individual's NIF (starting with 1, 2, 3 or 45, from Portugal).
+  Show only the list then: no summary, no comparisons. In practice BASE leaves people's NIF out
+  (`nif: ""`), so they rarely have a page at all.
+- The totals are recomputed after each weekly import (`contract_party_stats`), so they match
+  the data the rest of the page shows.
 - 404 if the NIF is in no contract.
 
 ## Performance

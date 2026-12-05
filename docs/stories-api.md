@@ -193,6 +193,35 @@ down-vote, so nobody can bury the news about the party they dislike.
 The old up and down votes on articles (`POST /articles/:id/vote`) still work, but use
 Importa on stories instead.
 
+### Live counts on cached pages: GET /stories/counts
+
+The home page and other lists are cached for about a minute (Cloudflare and Next), so the
+`importa` and comment numbers in them can be a little old: a mark made in one browser doesn't
+show in another until the cache refreshes. After a cached page loads, ask for the stories on
+screen and update the numbers in place:
+
+`GET /stories/counts?ids=2619,2620,2588`
+
+```json
+{
+  "items": [
+    { "id": 2619, "storyId": 2619, "importa": 2, "importance": 1, "comments": 3 },
+    { "id": 2588, "storyId": 2601, "importa": 5, "importance": 0.8, "comments": 0 }
+  ]
+}
+```
+
+- **`ids`:** up to 50, comma-separated. More, or anything that isn't a number, is 400
+  `invalid_request`.
+- **Joined stories:** `id` is the id you asked for, and `storyId` the story it is now, when it was
+  joined into another; the counts are that story's.
+- **Missing stories:** ids that don't exist, or whose news is all hidden, are left out.
+- **The numbers:** `importa`, `importance` and `comments` mean the same as on `GET /stories`. The
+  reader's own mark (`mine`) isn't here: it comes from `GET /me/state`, as now.
+- **Cost:** a few hundred bytes, sent with `Cache-Control: public, max-age=10`. Call it once
+  per page load, after the page shows, not on a timer. Bots don't run it, so it adds nothing
+  to the bot traffic the cache saves.
+
 ## GET /today ("Hoje em 5")
 
 `{ "items": [5 stories], "since": "…" }`: the stories with news in the last 24 hours that
