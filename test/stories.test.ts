@@ -207,6 +207,8 @@ describe("Importa", () => {
       ],
     });
     expect((await call("GET", "/stories/counts?ids=")).status).toBe(400);
+    // Bigger than an int4: refused, not a database error.
+    expect((await call("GET", "/stories/counts?ids=9999999999")).status).toBe(400);
     expect((await call("GET", `/stories/counts?ids=${Array.from({ length: 51 }, (_, i) => i + 1).join(",")}`)).status).toBe(400);
   });
 

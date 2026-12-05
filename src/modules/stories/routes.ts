@@ -522,7 +522,8 @@ export const storyRoutes =
           querystring: z.object({
             ids: z
               .string()
-              .regex(/^\d{1,10}(,\d{1,10}){0,49}$/)
+              // 9 digits at most: ids are int4, and a bigger number would fail in Postgres (a 500).
+              .regex(/^\d{1,9}(,\d{1,9}){0,49}$/)
               .describe("Story ids, comma-separated, up to 50"),
           }),
           response: {
