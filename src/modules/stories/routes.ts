@@ -513,6 +513,64 @@ export const storyRoutes =
     );
 
     app.get(
+      "/stories/counts",
+      {
+        config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+        schema: {
+          tags: ["stories"],
+          summary: "The live Importa and comment counts of the stories on screen, for pages served from a cache",
+          querystring: z.object({
+            ids: z
+              .string()
+              .regex(/^\d{1,10}(,\d{1,10}){0,49}$/)
+              .describe("Story ids, comma-separated, up to 50"),
+          }),
+          response: {
+            200: z.object({
+              items: z.array(
+                z.object({
+                  id: z.number().describe("As asked"),
+                  storyId: z.number().describe("The story it is now: a different id when it was joined into another"),
+                  importa: z.number(),
+                  importance: z.number(),
+                  comments: z.number(),
+                }),
+              ),
+            }),
+            400: errorSchema,
+            429: errorSchema,
+          },
+        },
+      },
+      async (request, reply) => {
+        const asked = [...new Set(request.query.ids.split(",").map(Number))];
+        const merged = await db.execute<{ from_id: number; into_id: number }>(
+          sql`select from_id, into_id from story_merges where from_id in (${sql.join(asked.map((id) => sql`${id}`), sql`, `)})`,
+        );
+        const into = new Map(merged.rows.map((r) => [r.from_id, r.into_id]));
+        const current = [...new Set(asked.map((id) => into.get(id) ?? id))];
+        const [rows, comments, scale] = await Promise.all([
+          db.execute<{ id: number; importa: number }>(sql`
+            select s.id, s.importa from stories s
+            where s.id in (${sql.join(current.map((id) => sql`${id}`), sql`, `)})
+              and exists (select 1 from articles a where a.story_id = s.id and a.hidden_at is null)`),
+          commentCounts(current),
+          importanceScale(),
+        ]);
+        const found = new Map(rows.rows.map((r) => [r.id, r.importa]));
+        // Short, so a reader's reload shows a new mark; Cloudflare doesn't keep API answers.
+        reply.header("Cache-Control", "public, max-age=10");
+        return {
+          items: asked.flatMap((id) => {
+            const storyId = into.get(id) ?? id;
+            const importa = found.get(storyId);
+            return importa === undefined ? [] : [{ id, storyId, importa, importance: scale(importa), comments: comments.get(storyId) ?? 0 }];
+          }),
+        };
+      },
+    );
+
+    app.get(
       "/stories/:id",
       {
         schema: {
