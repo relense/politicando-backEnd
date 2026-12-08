@@ -1,6 +1,6 @@
 import { Readable, Transform } from "node:stream";
 import StreamArray from "stream-json/streamers/StreamArray.js";
-import { HttpError, RETRY_DELAYS_MS, withRetry } from "../ingestion/retry.js";
+import { HttpError, RETRY_DELAYS_MS, SourceUnavailableError, withRetry } from "../ingestion/retry.js";
 
 /**
  * Downloads files from the parliament's open data pages (parlamento.pt › Dados Abertos).
@@ -140,9 +140,9 @@ export const createOpenDataClient = ({
   const findFile = async (dataset: Dataset) => {
     const page = `${SITE}/Cidadania/Paginas/${DATASETS[dataset]}.aspx`;
     const folder = findFolderLink(await get(page), legislature);
-    if (!folder) throw new Error(`No ${legislature} folder on ${page}`);
+    if (!folder) throw new SourceUnavailableError(`No ${legislature} folder on ${page}`);
     const file = findJsonLink(await get(folder));
-    if (!file) throw new Error(`No JSON file in the ${legislature} folder of ${page}`);
+    if (!file) throw new SourceUnavailableError(`No JSON file in the ${legislature} folder of ${page}`);
     return file;
   };
   const fileUrl = async (dataset: Dataset) => {
@@ -159,7 +159,13 @@ export const createOpenDataClient = ({
   };
 
   return {
-    json: async (dataset) => JSON.parse((await get(await fileUrl(dataset))).replace(/^\uFEFF/, "")),
+    json: async (dataset) => {
+      const url = await fileUrl(dataset);
+      const text = (await get(url)).replace(/^\uFEFF/, "");
+      // The site sometimes answers a file's address with a web page while it republishes.
+      if (/^\s*</.test(text)) throw new SourceUnavailableError(`${url} answered with a web page, not JSON`);
+      return JSON.parse(text);
+    },
     items: async function* (dataset) {
       const response = await request(await fileUrl(dataset));
       if (!response.body) throw new Error(`Empty response for ${dataset}`);

@@ -216,7 +216,8 @@ describe("syncing a source", () => {
       europarl: [{ source: "europarl", upserted: 1, removed: 0 }],
     });
     const failing = await syncAgenda(db, { parliament: loaderFor({ agenda: "not a list" }), fetch: fetchImpl, now: new Date("2030-11-16T09:00:00Z") });
-    expect(failing.parliament).toMatchObject({ error: expect.any(String) });
+    // A file that isn't what we expect is our problem to look at, not the site being down.
+    expect(failing.parliament).toMatchObject({ error: expect.any(String), unavailable: false });
     expect(failing.president).toMatchObject({ upserted: 1 });
   });
 });

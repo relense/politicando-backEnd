@@ -190,7 +190,7 @@ export const predictionRoutes =
       replyCount: z.number().describe("Replies in the megathread"),
       tally: tallySchema,
       state: z.enum(["upcoming", "open", "closed", "decided"]).describe(
-        "upcoming: on an agenda more than 7 days out (opens at opensAt); open: picks allowed until closesAt; closed: the session started, waiting for the result (settled by the 04:00 sync); decided: settled, void included",
+        "upcoming: on an agenda more than 7 days out (opens at opensAt); open: picks allowed until closesAt; closed: the session started, waiting for the result (settled by the 07:00 UTC sync); decided: settled, void included",
       ),
       opensAt: z.string().describe("When picks open(ed): a week before the session (the agenda bar: entrou na agenda → fecha quando a sessão começa)"),
       closesAt: z.string().nullable().describe("When the session starts and picks lock (for upcoming: the planned session)"),

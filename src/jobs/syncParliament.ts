@@ -1,5 +1,6 @@
 import { loadParliamentConfig } from "../config.js";
 import { createDb } from "../db/client.js";
+import { isSourceOutage } from "../ingestion/retry.js";
 import { linkStoredArticles } from "../parliament/linkNews.js";
 import { createOpenDataClient } from "../parliament/openData.js";
 import { syncParliament } from "../parliament/sync.js";
@@ -13,12 +14,17 @@ const RELINK_DAYS = 30;
 const config = loadParliamentConfig();
 const { db, pool } = createDb(config.DATABASE_URL);
 
-/** Each step on its own: one failing doesn't skip the others, but still fails the run. */
+/** Each step on its own: one failing doesn't skip the others, but still fails the run (a source outage doesn't). */
 const step = async (name: string, run: () => Promise<unknown>) => {
   try {
     const result = await run();
     if (result !== undefined) console.log(JSON.stringify({ [name]: result }));
   } catch (error) {
+    // parlamento.pt down or republishing: tomorrow's run tries again, so it isn't a failed run.
+    if (isSourceOutage(error)) {
+      console.warn(`${name} skipped, the source is unavailable: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
     console.error(`${name} failed:`, error);
     process.exitCode = 1;
   }

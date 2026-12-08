@@ -27,8 +27,15 @@ try {
     process.exitCode = 1;
   }
   await createRevalidator()(["agenda", "predictions"]);
-  for (const [source, r] of failed) console.error(`Agenda source ${source} failed: ${(r as { error: string }).error}`);
-  if (failed.length > 0) process.exitCode = 1;
+  for (const [source, r] of failed) {
+    const { error, unavailable } = r as { error: string; unavailable?: boolean };
+    // A source that was down is tried again in 3 hours: a warning, not a failed run.
+    if (unavailable) console.warn(`Agenda source ${source} skipped, it is unavailable: ${error}`);
+    else {
+      console.error(`Agenda source ${source} failed: ${error}`);
+      process.exitCode = 1;
+    }
+  }
 } finally {
   await pool.end();
 }

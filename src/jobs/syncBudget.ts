@@ -35,7 +35,7 @@ try {
   let bills = await syncCurrentBudgetBills(db);
   console.log(JSON.stringify({ budgetBills: bills }));
   const discussed = await budgetInDiscussion(db, config.PARLIAMENT_LEGISLATURE);
-  // Our copy of the initiatives is daily (the 04:00 parliament sync). While a Budget bill is still
+  // Our copy of the initiatives is daily (the 07:00 UTC parliament sync). While a Budget bill is still
   // in progress, its votes (the final overall one above all) are read straight from the open data
   // every run, so they show within the hour they're published. Best effort: the daily sync catches up.
   if (discussed !== null) {

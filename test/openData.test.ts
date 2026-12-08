@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { isSourceOutage, SourceUnavailableError } from "../src/ingestion/retry.js";
 import { createOpenDataClient } from "../src/parliament/openData.js";
 
 const SITE = "https://www.parlamento.pt";
@@ -34,5 +35,21 @@ describe("open data client", () => {
     const client = createOpenDataClient({ legislature: "XVII", fetch: fake.fetchImpl, retryDelaysMs: [0, 0], log: () => {} });
     await expect(client.json("biographies")).rejects.toThrow("No JSON file in the XVII folder");
     expect(fake.visits()).toBe(3);
+  });
+
+  it("says the site is unavailable when it has no folder, or answers a file with a web page", async () => {
+    const noFolder = (async () => new Response("<html>Em manutenção</html>")) as typeof fetch;
+    const missing = createOpenDataClient({ legislature: "XVII", fetch: noFolder, retryDelaysMs: [], log: () => {} });
+    const error = await missing.json("biographies").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SourceUnavailableError);
+    expect(isSourceOutage(error)).toBe(true);
+
+    const page = (async (url: string) =>
+      new Response(url.includes("doc.txt") ? "<!DOCTYPE html><p>Erro</p>" : url.includes("Path=abc") ? folderWith : datasetPage)) as typeof fetch;
+    const html = createOpenDataClient({ legislature: "XVII", fetch: page, retryDelaysMs: [], log: () => {} });
+    await expect(html.json("biographies")).rejects.toThrow("answered with a web page, not JSON");
+    expect(isSourceOutage(await html.json("biographies").catch((e: unknown) => e))).toBe(true);
+    // Our own bug (a parse error on real JSON) is not an outage.
+    expect(isSourceOutage(new SyntaxError("Unexpected token"))).toBe(false);
   });
 });

@@ -88,7 +88,7 @@ click.
 - **Opens:** exactly **7 days** before its plenary session. Votes on the agenda up to two weeks out are already known as `upcoming` (agenda checked every 3 hours). Before opening it can't be predicted. Most days there are only a few open votes, and sometimes none.
 - **Closes:** when that plenary session starts (`closesAt`). Show a countdown ("Vota-se quinta: faltam 2 dias").
 - **Postponed:** if the vote doesn't happen that day and the initiative comes back on a later agenda, it reopens (pinned again) and earlier picks still count.
-- **Settled:** the morning after the vote, by the 04:00 parliament sync. The reader gets a `prediction_result` notification.
+- **Settled:** the morning after the vote, by the 07:00 UTC parliament sync. The reader gets a `prediction_result` notification.
 - **Private:** each reader's record is theirs alone. There's no leaderboard.
 
 ### `GET /predictions/open?limit=10&upcoming=true`
@@ -142,7 +142,7 @@ had a vote open and none is on the agenda: then show no box.
 |---|---|---|
 | `upcoming` | On a plenary agenda more than 7 days out | "Previsões abrem a *opensAt*" (no split, no thread yet) |
 | `open` | Within the week, until `closesAt` | The card to pick, with a countdown |
-| `closed` | The session started; the result comes with the 04:00 sync | "As previsões fecharam", plus how readers picked |
+| `closed` | The session started; the result comes with the 07:00 UTC sync | "As previsões fecharam", plus how readers picked |
 | `decided` | Settled | The result, how readers picked, the reader's hit or miss, and "Ver a discussão da votação →" |
 
 - **`opensAt`:** when picks open(ed), in every state. **`count`:** how many picked (0 while upcoming). Also `voteLabel`, `author` and `replyCount`, as on the open list. Once decided, `voteLabel` is the vote that settled it.
