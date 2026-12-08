@@ -421,6 +421,13 @@
       "when": 1795723330388,
       "tag": "0059_budget_after_vote",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1796418434145,
+      "tag": "0060_contract_party_stats",
+      "breakpoints": true
     }
   ]
 }

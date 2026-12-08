@@ -118,7 +118,7 @@ Every seat lists the people its list elected, in list order:
 
 Everyone named in `council.organs[].seats[].members`, searched by name, for the search page.
 
-`GET /local-officials/search?q=ana%20exemplo&limit=10`
+`GET /local-officials/search?q=ana%20exemplo&limit=10&cursor=…`
 
 ```jsonc
 {
@@ -134,13 +134,17 @@ Everyone named in `council.organs[].seats[].members`, searched by name, for the 
       "election": "autarquicas-2025"
     }
   ],
-  "total": 3                                     // every match, not just this page
+  "total": 3,                                    // every match, not just this page
+  "nextCursor": "WzEsMCwx…"                      // the next page: ?cursor=…; null on the last page
 }
 ```
 
 - **`q`:** every word must appear in the name, ignoring case and accents, and parts of words
   count, as on `/articles?q=`. 3 to 200 characters, or 400 `invalid_request`.
-- **`limit`:** 1 to 50, default 10. There's no paging: it's for a few results per kind.
+- **`limit`:** 1 to 50 per page, default 10.
+- **Paging:** pass `nextCursor` back as `?cursor=` with the same `q` for the next page, in the
+  same order. `nextCursor` is `null` on the last page, and `total` is the same on every page.
+  A cursor that isn't one: 400 `invalid_cursor`.
 - **Order:** the best name match first: the exact full name, then more whole words, then
   more word starts ("mar" starts "Marlene", but is only inside "Damaris"). On a tie, a
   presidente comes first, then CM, AM, AF, then the shorter name.

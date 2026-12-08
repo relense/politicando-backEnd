@@ -187,6 +187,31 @@ describe("GET /stories", () => {
 });
 
 describe("Importa", () => {
+  it("gives the live counts of the stories on screen, following joined ones", async () => {
+    const { ventura, fire } = await twoStories();
+    await call("POST", `/stories/${fire}/vote`, { value: 1 });
+    await call("POST", `/stories/${fire}/vote`, { value: 1 }, "10.0.0.2");
+    await call("POST", `/stories/${fire}/comments`, { body: "Que tragédia.", recaptchaToken: "ok" });
+    // A story joined into the fire: its old id answers with the fire's counts.
+    const [gone] = await db.insert(stories).values({}).returning({ id: stories.id });
+    await db.execute(sql`insert into story_merges (from_id, into_id, reason) values (${gone!.id}, ${fire}, 'test')`);
+
+    const res = await app.inject({ method: "GET", url: `/api/v2/stories/counts?ids=${fire},${ventura},${gone!.id},999999,${fire}` });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers["cache-control"]).toBe("public, max-age=10");
+    expect(res.json()).toEqual({
+      items: [
+        { id: fire, storyId: fire, importa: 2, importance: 1, comments: 1 },
+        { id: ventura, storyId: ventura, importa: 0, importance: 0, comments: 0 },
+        { id: gone!.id, storyId: fire, importa: 2, importance: 1, comments: 1 },
+      ],
+    });
+    expect((await call("GET", "/stories/counts?ids=")).status).toBe(400);
+    // Bigger than an int4: refused, not a database error.
+    expect((await call("GET", "/stories/counts?ids=9999999999")).status).toBe(400);
+    expect((await call("GET", `/stories/counts?ids=${Array.from({ length: 51 }, (_, i) => i + 1).join(",")}`)).status).toBe(400);
+  });
+
   it("counts one mark per reader, removable, and ranks top and importance by it", async () => {
     const { ventura, fire } = await twoStories();
     expect((await call("POST", `/stories/${fire}/vote`, { value: 1 })).body).toEqual({ importa: 1, importance: 1, mine: 1 });
