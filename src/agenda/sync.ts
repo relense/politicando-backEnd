@@ -8,7 +8,7 @@ import { parseParliamentAgenda } from "./parliament.js";
 import { parsePresidentAgenda, PRESIDENT_AGENDA_URL } from "./president.js";
 import { type AgendaInput, syncAgendaSource } from "./store.js";
 import { lisbonDay } from "./time.js";
-import { fetchText, RETRY_DELAYS_MS } from "../ingestion/retry.js";
+import { fetchText, isSourceOutage, RETRY_DELAYS_MS } from "../ingestion/retry.js";
 
 const USER_AGENT = "PoliticandoBot/1.0 (+https://github.com/relense/politicando-backEnd)";
 
@@ -46,7 +46,8 @@ export const syncAgenda = async (db: Db, { parliament, fetch: fetchImpl = fetch,
     try {
       results[name] = await task();
     } catch (error) {
-      results[name] = { error: error instanceof Error ? error.message : String(error) };
+      // unavailable: the source was down (src/ingestion/retry.ts), so the job warns instead of failing.
+      results[name] = { error: error instanceof Error ? error.message : String(error), unavailable: isSourceOutage(error) };
     }
   };
 

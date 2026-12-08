@@ -25,6 +25,21 @@ export const isTransient = (error: unknown) => {
   return error.name === "TimeoutError" || (error instanceof TypeError && /^(fetch failed|terminated)$/.test(error.message));
 };
 
+/**
+ * A source that is down or half-published right now (the parliament's site at times returns a page
+ * without its folders, or a web page where a file should be). The next scheduled run tries again,
+ * so jobs log it as a warning instead of failing.
+ */
+export class SourceUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SourceUnavailableError";
+  }
+}
+
+/** The source was down, not our code wrong: unavailable, or still failing after the retries. */
+export const isSourceOutage = (error: unknown) => error instanceof SourceUnavailableError || isTransient(error);
+
 export interface RetryOptions {
   delaysMs?: readonly number[];
   sleep?: (ms: number) => Promise<void>;

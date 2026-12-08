@@ -93,7 +93,7 @@ The Budgets we have, newest first: every year with amendment proposals or a bill
   bills have a page at `/iniciativas/:initiativeId`.
 - **When the bill's votes arrive:** while a Budget bill is still `in_progress`, the hourly sync
   re-reads it from the parliament's open data, so a new vote shows within the hour it's
-  published there (other bills get it from the daily 04:00 UTC parliament sync). The open data
+  published there (other bills get it from the daily 07:00 UTC parliament sync). The open data
   usually lags the plenary by a few days.
 - **Provisional votes:** until then, a vote the team added by hand from the news has
   `"provisional": true` and `"source": { "name": "RTP", "url": "…" }`. Show it with a note such as

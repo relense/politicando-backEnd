@@ -1,6 +1,8 @@
 # Render Blueprint: the API, its scheduled jobs and the database, all built from the Dockerfile.
 # Render › New › Blueprint, pick this repo. Values marked `sync: false` are asked for on the first
-# deploy only; change them later in each service's Environment page. Schedules are in UTC.
+# deploy only; change them later in each service's Environment page. Schedules are in UTC, and
+# every job runs between 06:00 and 23:00 UTC (06:00 to 23:59 in Lisbon in summer): nothing at night,
+# when hardly anyone reads and the parliament republishes its open data.
 # See "Deploy on Render" in the README.
 
 databases:
@@ -66,14 +68,14 @@ services:
       - key: PUBLIC_API_URL
         sync: false
 
-  # Every 15 minutes, so news shows soon after it's out. Each run only opens pages it hasn't seen,
-  # so the outlets get the same article requests as hourly, spread out, plus a few more feed reads.
+  # Every 15 minutes from 06:00 to 22:50 UTC, so news shows soon after it's out. Each run only opens
+  # pages it hasn't seen; the first one in the morning picks up the night's news from the feeds.
   - type: cron
     name: politicando-ingest
     runtime: docker
     region: frankfurt
     plan: starter
-    schedule: "5,20,35,50 * * * *"
+    schedule: "5,20,35,50 6-22 * * *"
     dockerCommand: node dist/jobs/ingest.js
     envVars:
       - key: DATABASE_URL
@@ -100,7 +102,8 @@ services:
     runtime: docker
     region: frankfurt
     plan: starter
-    schedule: "0 4 * * *"
+    # 07:00 UTC: after the parliament has republished its files at night (at 04:00 they were missing).
+    schedule: "0 7 * * *"
     dockerCommand: node dist/jobs/syncParliament.js
     envVars:
       - key: DATABASE_URL
@@ -117,7 +120,7 @@ services:
         value: XVII
 
   # The State Budget's amendment proposals and each party's votes (docs/budget-api.md), and the
-  # voting scripts that say which proposals each day takes. Hourly while a Budget is discussed (the
+  # voting scripts that say which proposals each day takes. Hourly from 06:35 to 22:35 UTC while a Budget is discussed (the
   # parliament updates its file the same day); otherwise each run stops after a quick look at the
   # Budget bills, and one full run a day (06:35 UTC) keeps corrections coming in.
   - type: cron
@@ -125,7 +128,7 @@ services:
     runtime: docker
     region: frankfurt
     plan: starter
-    schedule: "35 * * * *"
+    schedule: "35 6-22 * * *"
     dockerCommand: node dist/jobs/syncBudget.js
     envVars:
       - key: DATABASE_URL
@@ -147,7 +150,7 @@ services:
     runtime: docker
     region: frankfurt
     plan: starter
-    schedule: "30 4 * * *"
+    schedule: "30 7 * * *"
     dockerCommand: node dist/jobs/syncGovernment.js
     envVars:
       - key: DATABASE_URL
@@ -160,14 +163,14 @@ services:
       - key: REVALIDATE_SECRET
         sync: false
 
-  # The political calendar: parliament, President, European Parliament. Every 3 hours,
+  # The political calendar: parliament, President, European Parliament. Every 3 hours from 06:20 to 21:20 UTC,
   # since the parliament's and the President's agendas change during the day.
   - type: cron
     name: politicando-agenda
     runtime: docker
     region: frankfurt
     plan: starter
-    schedule: "20 */3 * * *"
+    schedule: "20 6-21/3 * * *"
     dockerCommand: node dist/jobs/syncAgenda.js
     envVars:
       - key: DATABASE_URL
@@ -188,7 +191,7 @@ services:
     runtime: docker
     region: frankfurt
     plan: starter
-    schedule: "0 5 * * 1"
+    schedule: "0 6 * * 1"
     dockerCommand: node dist/jobs/importContracts.js
     envVars:
       - key: DATABASE_URL

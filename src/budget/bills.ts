@@ -72,7 +72,7 @@ export const importPastBudgetBills = async (db: Db, load: OpenDataLoader, legisl
 /**
  * While one of the legislature's Budget bills is still in progress, re-reads those bills from the
  * parliament's initiatives file (as the daily parliament sync does, for them only), so a new vote
- * reaches the site within the hour it's published rather than at the next 04:00 UTC sync. Returns
+ * reaches the site within the hour it's published rather than at the next 07:00 UTC sync. Returns
  * null when no bill is in progress (nothing read), else how many of our initiatives changed.
  */
 export const refreshBudgetBillsInProgress = async (db: Db, load: OpenDataLoader, legislature: string) => {
