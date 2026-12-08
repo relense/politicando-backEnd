@@ -1,0 +1,1 @@
+CREATE INDEX "contracts_cpv_category_idx" ON "contracts" USING btree (left("cpv", 5),"published_at" DESC NULLS LAST,"id" DESC NULLS LAST);

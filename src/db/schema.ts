@@ -897,6 +897,7 @@ export const contracts = pgTable(
     index("contracts_search_idx").using("gin", sql`to_tsvector('portuguese', ${table.object})`),
     // GET /contracts?cpv=: a CPV division (first 2 digits) or a full code (8 digits, without the check digit).
     index("contracts_cpv_division_idx").on(sql`left(${table.cpv}, 2)`, table.publishedAt.desc(), table.id.desc()),
+    index("contracts_cpv_category_idx").on(sql`left(${table.cpv}, 5)`, table.publishedAt.desc(), table.id.desc()),
     index("contracts_cpv_code_idx").on(sql`split_part(${table.cpv}, '-', 1)`, table.publishedAt.desc(), table.id.desc()),
   ],
 );
