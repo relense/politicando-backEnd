@@ -29,9 +29,9 @@ const filtersSchema = z.object({
   minPrice: z.coerce.number().min(0).optional().describe("Price in euros, without VAT"),
   cpv: z
     .string()
-    .regex(/^(?:\d{2}|\d{8}(?:-\d)?)$/)
+    .regex(/^(?:\d{2}|\d{5}|\d{8}(?:-\d)?)$/)
     .optional()
-    .describe('Main CPV: a division (first 2 digits, "72") or a full code ("72000000-5" or "72000000")'),
+    .describe('Main CPV: a division (first 2 digits, "72"), a category (first 5, "72200") or a full code ("72000000-5" or "72000000")'),
 });
 type Filters = z.infer<typeof filtersSchema>;
 
@@ -45,13 +45,27 @@ const conditionsOf = (f: Filters): SQL => {
   if (f.from) parts.push(sql`c.published_at >= ${f.from}::date`);
   if (f.to) parts.push(sql`c.published_at <= ${f.to}::date`);
   if (f.minPrice !== undefined) parts.push(sql`c.price >= ${f.minPrice}`);
-  // The same expressions as contracts_cpv_division_idx and contracts_cpv_code_idx.
+  // The same expressions as contracts_cpv_division_idx, contracts_cpv_category_idx and contracts_cpv_code_idx.
   if (f.cpv?.length === 2) parts.push(sql`left(c.cpv, 2) = ${f.cpv}`);
+  else if (f.cpv?.length === 5) parts.push(sql`left(c.cpv, 5) = ${f.cpv}`);
   else if (f.cpv) parts.push(sql`split_part(c.cpv, '-', 1) = ${f.cpv.slice(0, 8)}`);
   return sql.join(parts, sql` and `);
 };
 
-const partySchema = z.object({ nif: z.string(), name: z.string() });
+const partySchema = z.object({
+  nif: z.string().describe('"" for a private individual, and when BASE publishes none'),
+  name: z.string(),
+  person: z.boolean().describe("A private individual (a personal Portuguese NIF): their NIF is never sent"),
+});
+
+/** A private individual: a personal NIF (1, 2, 3 or 45), from Portugal or of unknown country. */
+const isPerson = (nif: string, country: string | null) => isPersonNif(nif) && (country === null || country === "PRT");
+/** A party as sent: a private individual keeps their name, never their NIF. */
+const partyOut = (nif: string, name: string, country: string | null) =>
+  isPerson(nif, country) ? { nif: "", name, person: true } : { nif, name, person: false };
+/** A ranking row keyed by NIF: a private individual keeps the row, without the NIF. */
+const groupOut = <T extends { key: string; country: string | null }>({ country, ...row }: T) =>
+  isPerson(row.key, country) ? { ...row, key: "", person: true } : { ...row, person: false };
 const procedureSchema = z.object({
   kind: z.enum(procedureKinds),
   label: z.string(),
@@ -78,7 +92,7 @@ type Row = {
   published_at: string; signed_at: string | null; places: string[]; cpv: string | null; cpv_description: string | null;
 };
 
-const cursorSchema = z.object({ v: z.union([z.string(), z.number()]), id: z.string() });
+const cursorSchema = z.object({ v: z.union([z.string(), z.number()]), id: z.string(), p: z.string().optional() });
 /** A real calendar day, as Postgres will read it ("2026-02-31" isn't). */
 const isDay = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 const encodeCursor = (cursor: z.infer<typeof cursorSchema>) => Buffer.from(JSON.stringify(cursor)).toString("base64url");
@@ -96,6 +110,10 @@ const groupSchema = z.object({
   count: z.number(),
   total: z.number().describe("Sum of prices, euros without VAT"),
 });
+const partyGroupSchema = groupSchema.extend({
+  key: z.string().describe('The NIF; "" for a private individual'),
+  person: z.boolean().describe("A private individual: their NIF is never sent"),
+});
 
 const totalsSchema = z.object({ count: z.number(), total: z.number() });
 const sideSchema = z.object({
@@ -109,7 +127,7 @@ const sideSchema = z.object({
     .array(totalsSchema.extend({ division: z.string().nullable().describe("The main CPV's first 2 digits; null without one") }))
     .describe("Biggest total first"),
   consortium: totalsSchema.describe("Contracts with more than one supplier, each counted in full"),
-  counterparts: z.array(groupSchema),
+  counterparts: z.array(partyGroupSchema),
 });
 
 const statsBy = z.enum(["year", "month", "procedure", "entity", "supplier", "municipality", "district"]);
@@ -174,13 +192,13 @@ export const contractRoutes =
     const partiesOf = async (ids: string[]) => {
       const map = new Map<string, { entities: z.infer<typeof partySchema>[]; suppliers: z.infer<typeof partySchema>[] }>();
       if (ids.length === 0) return map;
-      const rows = await db.execute<{ contract_id: string; role: string; nif: string; name: string }>(sql`
-        select contract_id, role, nif, name from contract_parties
+      const rows = await db.execute<{ contract_id: string; role: string; nif: string; name: string; country: string | null }>(sql`
+        select contract_id, role, nif, name, country from contract_parties
         where contract_id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
         order by contract_id, role, position`);
       for (const r of rows.rows) {
         const entry = map.get(r.contract_id) ?? { entities: [], suppliers: [] };
-        (r.role === "entity" ? entry.entities : entry.suppliers).push({ nif: r.nif, name: r.name });
+        (r.role === "entity" ? entry.entities : entry.suppliers).push(partyOut(r.nif, r.name, r.country));
         map.set(r.contract_id, entry);
       }
       return map;
@@ -212,9 +230,13 @@ export const contractRoutes =
       {
         schema: {
           tags: ["contracts"],
-          summary: "Public contracts from BASE, newest or most expensive first",
+          summary: "Public contracts from BASE, newest, most expensive or closest in price first",
           querystring: filtersSchema.extend({
-            sort: z.enum(["date", "price"]).default("date"),
+            sort: z
+              .enum(["date", "price", "closest"])
+              .default("date")
+              .describe('"closest": nearest to `price` first, by ratio (2× and ½ are as far), then newest; leaves out contracts without a price'),
+            price: z.coerce.number().positive().optional().describe("With sort=closest: the price to be close to, euros without VAT"),
             cursor: z.string().optional().describe("The nextCursor of the previous page"),
             limit: z.coerce.number().int().min(1).max(50).default(20),
           }),
@@ -225,7 +247,8 @@ export const contractRoutes =
         },
       },
       async (request) => {
-        const { sort, cursor, limit, ...filters } = request.query;
+        const { sort, price, cursor, limit, ...filters } = request.query;
+        if (sort === "closest") return closest(filters, price, cursor, limit);
         const column = sort === "price" ? sql`c.price` : sql`c.published_at`;
         let after = sql`true`;
         if (cursor) {
@@ -247,6 +270,29 @@ export const contractRoutes =
         };
       },
     );
+
+    /** Nearest in price first: |ln(price / target)|, then newest. The cursor carries the distance, the date and the id. */
+    async function closest(filters: Filters, price: number | undefined, cursor: string | undefined, limit: number) {
+      if (price === undefined) throw new ApiError(400, "price_required", "sort=closest needs a price");
+      const distance = sql`abs(ln(c.price / ${price}::float8))`;
+      let after = sql`true`;
+      if (cursor) {
+        const c = decodeCursor(cursor);
+        if (typeof c.v !== "number" || typeof c.p !== "string" || !isDay(c.p)) throw new ApiError(400, "invalid_cursor", "The cursor is not valid");
+        after = sql`(${distance} > ${c.v}::float8 or (${distance} = ${c.v}::float8 and (c.published_at, c.id) < (${c.p}::date, ${c.id})))`;
+      }
+      const rows = await db.execute<Row & { distance: number }>(sql`
+        select ${summaryColumns}, ${distance} as distance from contracts c
+        where ${conditionsOf(filters)} and c.price > 0 and ${after}
+        order by distance, c.published_at desc, c.id desc
+        limit ${limit + 1}`);
+      const page = rows.rows.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        items: await summaries(page),
+        nextCursor: rows.rows.length > limit && last ? encodeCursor({ v: last.distance, p: last.published_at, id: last.id }) : null,
+      };
+    }
 
     app.get(
       "/contracts/procedures",
@@ -276,7 +322,11 @@ export const contractRoutes =
           response: {
             200: z.object({
               by: statsBy,
-              items: z.array(groupSchema),
+              items: z.array(
+                groupSchema.extend({
+                  person: z.boolean().optional().describe('by=entity and by=supplier: a private individual, sent with key ""'),
+                }),
+              ),
               totals: z.object({ count: z.number(), total: z.number() }),
               updatedAt: z.string().nullable().describe("When the newest data was imported"),
               years: z.array(z.number()).describe("The years we have, complete (the current one so far)"),
@@ -325,7 +375,8 @@ export const contractRoutes =
             from contracts c where ${where} group by 1 order by total desc`;
         } else if (by === "entity" || by === "supplier") {
           const role = by;
-          statement = sql`select p.nif as key, max(p.name) as label, ${aggregates}
+          statement = sql`select p.nif as key, max(p.name) as label, ${aggregates},
+              mode() within group (order by p.country) as country
             from contracts c join contract_parties p on p.contract_id = c.id and p.role = ${role}
             where ${where} and p.nif <> '' group by p.nif ${top}`;
         } else {
@@ -334,14 +385,16 @@ export const contractRoutes =
             where ${where} group by pl.key ${top}`;
         }
         const [rows, totals, updated, years] = await Promise.all([
-          db.execute<z.infer<typeof groupSchema>>(statement),
+          db.execute<z.infer<typeof groupSchema> & { country?: string | null }>(statement),
           db.execute<{ count: number; total: number }>(sql`select ${aggregates} from contracts c where ${where}`),
           db.execute<{ at: string | null }>(sql`select max(imported_at)::text as at from contract_imports`),
           db.execute<{ year: number }>(sql`select year::int from contract_imports order by year`),
         ]);
         return {
           by,
-          items: rows.rows.map((r) => (by === "procedure" ? { ...r, label: procedureLabel(r.key) } : r)),
+          items: rows.rows.map((r) =>
+            by === "procedure" ? { ...r, label: procedureLabel(r.key) } : by === "entity" || by === "supplier" ? groupOut({ ...r, country: r.country ?? null }) : r,
+          ),
           totals: totals.rows[0] ?? { count: 0, total: 0 },
           updatedAt: updated.rows[0]?.at ?? null,
           years: years.rows.map((r) => r.year),
@@ -361,7 +414,7 @@ export const contractRoutes =
             200: z.object({
               nif: z.string(),
               name: z.string().describe("The name it most often appears under"),
-              person: z.boolean().describe("A private individual (by the NIF: 1, 2, 3 or 45): show only the list"),
+              person: z.boolean().describe("Always false: a private individual's NIF answers 404"),
               asEntity: sideSchema,
               asSupplier: sideSchema,
               latest: z.array(summarySchema).describe("Its newest contracts, either side"),
@@ -384,14 +437,16 @@ export const contractRoutes =
         select name, (select mode() within group (order by country) from contract_parties where nif = ${nif}) as country
         from contract_parties where nif = ${nif} group by name order by count(*) desc limit 1`);
       const found = names.rows[0];
-      if (!found) return null;
+      // A private individual has no page: their contracts show in the lists, under their name only.
+      if (!found || isPerson(nif, found.country)) return null;
       const { name } = found;
       const stats = await partyStatsFor(db, nif);
 
       const side = async (role: "entity" | "supplier") => {
         const other = role === "entity" ? "supplier" : "entity";
-        const counterparts = await db.execute<z.infer<typeof groupSchema>>(sql`
-          select o.nif as key, max(o.name) as label, count(*)::int as count, round(coalesce(sum(c.price), 0)::numeric, 2)::float8 as total
+        const counterparts = await db.execute<z.infer<typeof groupSchema> & { country: string | null }>(sql`
+          select o.nif as key, max(o.name) as label, count(*)::int as count, round(coalesce(sum(c.price), 0)::numeric, 2)::float8 as total,
+            mode() within group (order by o.country) as country
           from contract_parties p
           join contracts c on c.id = p.contract_id
           join contract_parties o on o.contract_id = p.contract_id and o.role = ${other} and o.nif <> ''
@@ -407,7 +462,7 @@ export const contractRoutes =
           byYear: s?.byYear ?? [],
           byCpv: s?.byCpv ?? [],
           consortium: { count: s?.consortiumCount ?? 0, total: s?.consortiumTotal ?? 0 },
-          counterparts: counterparts.rows,
+          counterparts: counterparts.rows.map(groupOut),
         };
       };
 
@@ -419,8 +474,7 @@ export const contractRoutes =
           where c.id in (select contract_id from contract_parties where nif = ${nif})
           order by c.published_at desc nulls last, c.id desc nulls last limit 10`),
       ]);
-      const person = isPersonNif(nif) && (found.country === null || found.country === "PRT");
-      return { nif, name, person, asEntity, asSupplier, latest: await summaries(latest.rows) };
+      return { nif, name, person: false, asEntity, asSupplier, latest: await summaries(latest.rows) };
     }
 
     app.get(

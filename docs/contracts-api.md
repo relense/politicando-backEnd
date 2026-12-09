@@ -36,13 +36,20 @@ combined with AND:
 | `q` | Words in the contract's object (Portuguese stemming: "escola" finds "escolas") |
 | `from`, `to` | Publication date range, `YYYY-MM-DD` |
 | `minPrice` | Minimum price, euros |
-| `cpv` | The main CPV: a division (first 2 digits, `72`) or a full code (`72000000-5`, or `72000000` without the check digit). For "similar contracts": `cpv=<this contract's cpv.code>` |
+| `cpv` | The main CPV: a division (first 2 digits, `72`), a category (first 5, `72200`) or a full code (`72000000-5`, or `72000000` without the check digit). For "similar contracts": `cpv=<this contract's cpv.code>` |
 
 ## GET /contracts
 
-Query: the filters, plus `sort=date|price` (default `date`, newest first; `price` biggest
-first), `limit` (1-50, default 20), `cursor` (the previous page's `nextCursor`; keep the same
-`sort` and filters).
+Query: the filters, plus `sort=date|price|closest` (default `date`, newest first; `price`
+biggest first; `closest`, see below), `limit` (1-50, default 20), `cursor` (the previous page's
+`nextCursor`; keep the same `sort`, `price` and filters).
+
+**`sort=closest&price=<euros>`**, for "similar contracts": nearest in price first, measured as a
+ratio, so twice and half the price are equally far. Ties go to the newest. Contracts without a
+price (0) are left out. Without `price` it answers 400 `price_required`. For example, the five
+nearest in value in the same category over the last 3 years:
+`/contracts?cpv=55524&sort=closest&price=906352.76&from=2023-12-08&limit=6` (6 because the
+contract itself is among them).
 
 ```json
 {
@@ -56,8 +63,11 @@ first), `limit` (1-50, default 20), `cursor` (the previous page's `nextCursor`; 
       "publishedAt": "2026-10-26",
       "signedAt": "2026-09-11",
       "cpv": { "code": "55524000-9", "description": "Serviços de fornecimento de refeições para escolas" },
-      "entities": [{ "nif": "506415082", "name": "Município de Coimbra" }],
-      "suppliers": [{ "nif": "501426230", "name": "ICA - Indústria e Comércio Alimentar, S.A." }],
+      "entities": [{ "nif": "506415082", "name": "Município de Coimbra", "person": false }],
+      "suppliers": [
+        { "nif": "501426230", "name": "ICA - Indústria e Comércio Alimentar, S.A.", "person": false },
+        { "nif": "", "name": "Maria Exemplo", "person": true }
+      ],
       "places": ["Portugal, Coimbra, Coimbra"],
       "baseUrl": "https://www.base.gov.pt/Base4/pt/detalhe/?type=contratos&id=15836681"
     }
@@ -66,8 +76,10 @@ first), `limit` (1-50, default 20), `cursor` (the previous page's `nextCursor`; 
 }
 ```
 
-- `nif` is `""` when BASE doesn't publish one. That's common for private individuals. Don't
-  link those to `/contracts/parties`.
+- `person: true`: a private individual (a personal Portuguese NIF, starting with 1, 2, 3 or
+  45). **Their NIF is never sent**: `nif` is `""`. Show the name only, with no link.
+- `nif` is also `""` when BASE doesn't publish one, which is common for individuals. Never link
+  a party with an empty `nif` to `/contracts/parties`.
 - `cpv`: the main EU procurement category, the same object as on `GET /contracts/:id`; `null`
   for the few contracts without one. Its division is `cpv.code.slice(0, 2)`.
 - `entities` usually has one item; joint purchases have several. `suppliers` can be empty or
@@ -134,6 +146,8 @@ Query: the filters, plus:
 
 - `key` is a NIF for `entity` and `supplier`, a place key for places, `YYYY` or `YYYY-MM` for
   periods, and a procedure kind for `procedure`.
+- `entity` and `supplier` rows also have `person`. For a private individual it's `true` and
+  `key` is `""`: show the row (name and totals) with no link, and key your list by position.
 - `totals` covers every contract matching the filters, not just the groups listed.
 - A contract carried out in several municipalities counts in each one. Contracts with no
   identifiable place (e.g. "Portugal") are in no place group.
@@ -178,9 +192,10 @@ One NIF, which can be a public body, a company or both:
   for contracts without a CPV.
 - `consortium`: its contracts with more than one supplier. Each supplier counts the full price,
   as everywhere else.
-- `person`: `true` for a private individual's NIF (starting with 1, 2, 3 or 45, from Portugal).
-  Show only the list then: no summary, no comparisons. In practice BASE leaves people's NIF out
-  (`nif: ""`), so they rarely have a page at all.
+- `counterparts` rows carry `person` like the rankings: a private individual keeps their row,
+  with `key: ""`.
+- `person` is always `false`: a private individual's NIF answers **404**, as if it were in no
+  contract, so they never have a page, even by typing the URL.
 - The totals are recomputed after each weekly import (`contract_party_stats`), so they match
   the data the rest of the page shows.
 - 404 if the NIF is in no contract.

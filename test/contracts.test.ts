@@ -241,8 +241,11 @@ describe("contract routes", () => {
     expect(await ids("q=escola")).toEqual(["100", "102", "101"]);
     expect(await ids("q=limpeza")).toEqual(["102"]);
     expect(await ids("from=2026-01-01&minPrice=50000")).toEqual(["100"]);
-    // The main CPV: a division (first 2 digits) or a full code, with or without its check digit.
+    // The main CPV: a division (first 2 digits), a category (first 5) or a full code, with or without its check digit.
     expect(await ids("cpv=55")).toEqual(["100", "102", "101"]);
+    expect(await ids("cpv=55524")).toEqual(["100", "102", "101"]);
+    expect(await ids("cpv=55520")).toEqual([]);
+    expect((await get("/contracts?cpv=5552")).status).toBe(400);
     expect(await ids("cpv=55524000")).toEqual(["100", "102", "101"]);
     expect(await ids("cpv=55524000-9&procedure=public_tender")).toEqual(["101"]);
     expect(await ids("cpv=72")).toEqual([]);
@@ -251,6 +254,32 @@ describe("contract routes", () => {
       code: "55524000-9", description: "Serviços de fornecimento de refeições para escolas",
     });
     expect((await get("/contracts?cursor=nope")).status).toBe(400);
+  });
+
+  it("sorts by closeness to a price, by ratio, paging with a cursor", async () => {
+    const ids = async (query: string) => (await get(`/contracts?${query}`)).body.items.map((c: { id: string }) => c.id);
+    // Prices: 101 is 2 000 000, 100 is 906 352.76, 102 is 10 000.
+    expect(await ids("sort=closest&price=1000000")).toEqual(["100", "101", "102"]);
+    // 10× below (102) is nearer than 20× below (101).
+    expect(await ids("sort=closest&price=100000")).toEqual(["100", "102", "101"]);
+    expect(await ids("sort=closest&price=1000000&cpv=55524&procedure=direct_award")).toEqual(["100", "102"]);
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: { body: { items: { id: string }[]; nextCursor: string | null } } = await get(
+        `/contracts?sort=closest&price=100000&limit=1${cursor ? `&cursor=${cursor}` : ""}`,
+      );
+      seen.push(...page.body.items.map((c) => c.id));
+      cursor = page.body.nextCursor;
+    } while (cursor);
+    expect(seen).toEqual(["100", "102", "101"]);
+
+    expect((await get("/contracts?sort=closest")).body.error.code).toBe("price_required");
+    expect((await get("/contracts?sort=closest&price=0")).status).toBe(400);
+    // A date-sorted cursor isn't a closeness cursor.
+    const dated = (await get("/contracts?limit=1")).body.nextCursor;
+    expect((await get(`/contracts?sort=closest&price=1000&cursor=${dated}`)).body.error.code).toBe("invalid_cursor");
   });
 
   it("shows one contract in full", async () => {
@@ -343,9 +372,45 @@ describe("contract routes", () => {
     const coimbra = (await get("/contracts/parties/506415082")).body.asEntity;
     expect(coimbra).toMatchObject({ count: 3, directAwards: 3, directAwardTotal: 916_852.76, consortium: { count: 1, total: 500 } });
 
-    // A personal NIF (1, 2, 3 or 45): the page shows only the list.
-    expect((await get("/contracts/parties/212345678")).body).toMatchObject({
-      person: true, asSupplier: { count: 1, total: 500, consortium: { count: 1, total: 500 } },
-    });
+  });
+
+  it("never sends a private individual's NIF, and gives them no page", async () => {
+    await importContracts(db, stream([record({
+      idcontrato: "103", precoContratual: 500, dataPublicacao: "2026-11-01",
+      adjudicatarios: [
+        { nifEntContrato: "501426230", descEntContrato: "ICA - Indústria e Comércio Alimentar, S.A.", codPaisEntContrato: "PRT" },
+        { nifEntContrato: "212345678", descEntContrato: "Maria Exemplo", codPaisEntContrato: "PRT" },
+        // A personal-looking number from another country is a foreign company's tax number: kept.
+        { nifEntContrato: "123456789", descEntContrato: "Foreign GmbH", codPaisEntContrato: "DEU" },
+      ],
+    })]));
+    await db.update(contractImports).set({ importedAt: new Date() });
+    const everywhere = [
+      await get("/contracts"),
+      await get("/contracts/103"),
+      await get("/contracts/stats?by=supplier"),
+      await get("/contracts/parties/506415082"),
+      await get("/contracts/parties/501426230"),
+    ];
+    for (const response of everywhere) {
+      expect(response.status).toBe(200);
+      expect(JSON.stringify(response.body)).not.toContain("212345678");
+    }
+
+    expect((await get("/contracts/103")).body.suppliers).toEqual([
+      { nif: "501426230", name: "ICA - Indústria e Comércio Alimentar, S.A.", person: false },
+      { nif: "", name: "Maria Exemplo", person: true },
+      { nif: "123456789", name: "Foreign GmbH", person: false },
+    ]);
+    const suppliers = (await get("/contracts/stats?by=supplier")).body.items;
+    expect(suppliers).toContainEqual({ key: "", label: "Maria Exemplo", count: 1, total: 500, person: true });
+    expect(suppliers).toContainEqual(expect.objectContaining({ key: "501426230", person: false }));
+    expect((await get("/contracts/stats?by=year")).body.items[0].person).toBeUndefined();
+    const counterparts = (await get("/contracts/parties/506415082")).body.asEntity.counterparts;
+    expect(counterparts).toContainEqual({ key: "", label: "Maria Exemplo", count: 1, total: 500, person: true });
+
+    // Their own page answers as if there were none.
+    expect((await get("/contracts/parties/212345678")).status).toBe(404);
+    expect((await get("/contracts/parties/123456789")).body).toMatchObject({ name: "Foreign GmbH", person: false });
   });
 });
