@@ -409,8 +409,11 @@ describe("contract routes", () => {
     const counterparts = (await get("/contracts/parties/506415082")).body.asEntity.counterparts;
     expect(counterparts).toContainEqual({ key: "", label: "Maria Exemplo", count: 1, total: 500, person: true });
 
-    // Their own page answers as if there were none.
+    // Their own page answers as if there were none, and so does filtering by their NIF.
     expect((await get("/contracts/parties/212345678")).status).toBe(404);
+    expect((await get("/contracts?supplier=212345678")).body.items).toEqual([]);
+    expect((await get("/contracts/stats?by=entity&supplier=212345678")).body.totals).toEqual({ count: 0, total: 0 });
+    expect((await get("/contracts?supplier=123456789")).body.items.map((c: { id: string }) => c.id)).toEqual(["103"]);
     expect((await get("/contracts/parties/123456789")).body).toMatchObject({ name: "Foreign GmbH", person: false });
   });
 });

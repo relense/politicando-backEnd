@@ -31,7 +31,7 @@ combined with AND:
 | --- | --- |
 | `procedure` | Procedure kind: `direct_award`, `direct_award_simplified`, `prior_consultation`, `public_tender`, `limited_tender`, `framework_agreement`, `excluded`, `special_sectors`, `negotiation`, `other` |
 | `entity` | NIF of the public body that awarded it |
-| `supplier` | NIF of the company or person it went to |
+| `supplier` | NIF of the company it went to. A private individual's NIF finds nothing (here and in `entity`) |
 | `place` | Municipality or district key, e.g. `LOCAL-060300` (Coimbra) or `LOCAL-060000` (Coimbra district) |
 | `q` | Words in the contract's object (Portuguese stemming: "escola" finds "escolas") |
 | `from`, `to` | Publication date range, `YYYY-MM-DD` |
