@@ -9,6 +9,7 @@ import type { Db } from "../../db/client.js";
 import { agendaEvents, parties } from "../../db/schema.js";
 import { slugify } from "../../editorial/media.js";
 import { ApiError, notFound } from "../../errors.js";
+import { matchesText } from "../search.js";
 import { errorSchema } from "../shared.js";
 
 export const DISTRICTS = [
@@ -159,6 +160,13 @@ export const agendaRoutes =
             kind: commaList(AGENDA_KINDS).optional().describe(`One or more, comma-separated: ${AGENDA_KINDS.join(", ")}`),
             district: z.enum(DISTRICTS).optional(),
             open: z.enum(["true", "false"]).optional().describe("true: only events the public can attend"),
+            q: z
+              .string()
+              .trim()
+              .min(2)
+              .max(200)
+              .optional()
+              .describe("Words in the event's title or description (Portuguese stemming; case and accents ignored). Upcoming events only, like the rest of the list"),
             cursor: z.string().max(200).optional(),
             limit: z.coerce.number().int().min(1).max(100).default(50),
           }),
@@ -166,13 +174,14 @@ export const agendaRoutes =
         },
       },
       async (request) => {
-        const { from, kind, district, open, cursor, limit } = request.query;
+        const { from, kind, district, open, q, cursor, limit } = request.query;
         const now = new Date();
         const fromStart = from ? fromLisbon(from) : now;
         const conditions: SQL[] = [eq(agendaEvents.hidden, false), gt(agendaEvents.until, fromStart > now ? fromStart : now)];
         if (kind) conditions.push(inArray(agendaEvents.kind, kind));
         if (district) conditions.push(eq(agendaEvents.district, district));
         if (open === "true") conditions.push(sql`(${agendaEvents.attend}->>'open')::boolean`);
+        if (q) conditions.push(matchesText(sql`${agendaEvents.title} || ' ' || coalesce(${agendaEvents.summary}, '')`, q));
         const after = cursor ? decodeCursor(cursor) : null;
         const page = after
           ? and(...conditions, sql`(${agendaEvents.startsAt}, ${agendaEvents.id}) > (${after.startsAt}::timestamptz, ${after.id})`)

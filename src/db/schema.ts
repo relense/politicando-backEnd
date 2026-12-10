@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
+  bigint,
   customType,
   date,
   index,
@@ -1951,4 +1952,28 @@ export const budgetSchedule = pgTable(
     documentUrl: text("document_url").notNull(),
   },
   (table) => [primaryKey({ columns: [table.year, table.number, table.votingDay, table.venue] }), index("budget_schedule_day_idx").on(table.year, table.votingDay)],
+);
+
+/**
+ * One row for every file an import read from an official source, never updated or deleted:
+ * which source, which address, when, and the SHA-256 and size of exactly what came back. The
+ * tables above keep only the latest copy; this log is how we show what a source said on a given
+ * day (docs/data-sources.md). Sources read as many pages (the Government portal, the election
+ * results site) get one row per run, `files` listing each page and `sha256` hashing that list.
+ */
+export const sourceImports = pgTable(
+  "source_imports",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    source: text().notNull(),
+    dataset: text().notNull(),
+    url: text().notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull().defaultNow(),
+    sha256: text().notNull(),
+    bytes: bigint({ mode: "number" }).notNull(),
+    /** What the import read from it (deputies, proposals, contracts...); null when it doesn't count them. */
+    records: integer(),
+    files: jsonb().$type<{ url: string; sha256: string; bytes: number }[]>(),
+  },
+  (table) => [index("source_imports_lookup_idx").on(table.source, table.dataset, table.fetchedAt.desc())],
 );

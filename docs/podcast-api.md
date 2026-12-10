@@ -36,6 +36,34 @@ a new one shows here within the hour after it goes live on Spotify (episodes com
 
 The same episodes as a list, with the player addresses. Query: `limit` (1–50, default 10), how many episodes to list.
 
+**Search (new):** `q` (2–200 characters) filters `episodes` to those whose title has the
+words, across **every** episode we have, not only the latest 50. Portuguese stemming, or every
+word ignoring case and accents, as in `GET /initiatives`. `latest` is still the newest episode
+(the play bar doesn't change with a search). For example, `GET /podcast?q=orcamento&limit=5`:
+
+```json
+{
+  "show": { "url": "https://open.spotify.com/show/6qMcWa60jvf3CqsSZtzPtT", "embedUrl": "https://open.spotify.com/embed/show/6qMcWa60jvf3CqsSZtzPtT" },
+  "latest": { "id": "5kQ…", "title": "10 dez. · …", "...": "the newest episode, as always" },
+  "episodes": [
+    {
+      "id": "3SdtZYRNI9rFCjBRxnnkFJ",
+      "title": "18 nov. · Orçamento chega às votações, Chega afasta-se do PS e Seguro pede pacto para a Saúde",
+      "publishedAt": "2026-11-18T11:28:00.000Z",
+      "durationSeconds": 409,
+      "imageUrl": "https://i.scdn.co/image/ab6765630000ba8a6eb383b7fa7b539fde8ab893",
+      "url": "https://open.spotify.com/episode/3SdtZYRNI9rFCjBRxnnkFJ",
+      "embedUrl": "https://open.spotify.com/embed/episode/3SdtZYRNI9rFCjBRxnnkFJ",
+      "aiGenerated": true,
+      "syntheticVoice": true,
+      "humanReviewed": false
+    }
+  ]
+}
+```
+
+Without `q`, the response is as below.
+
 ```json
 {
   "show": {

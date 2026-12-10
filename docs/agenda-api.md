@@ -12,8 +12,30 @@ all-day event stays listed until the end of its last day (Lisbon time).
 | `kind` | `parliament,committee` | One or more, comma-separated. See [kinds](#kinds). An unknown kind returns 400. |
 | `district` | `Porto` | One of the 18 districts, `Açores` or `Madeira`, spelled exactly like that (with accents). Events abroad and online-only events have no district. |
 | `open` | `true` | Only events the public can attend (`attend.open`). |
+| `q` | `orçamento` | **New.** Words in the event's title or description (`summary`), 2–200 characters. Portuguese stemming, or every word found ignoring case and accents, as in `GET /initiatives`. Upcoming events only, like the rest of the list. |
 | `cursor` | | The `nextCursor` from the previous page. |
 | `limit` | `20` | Default 50, max 100. |
+
+Search example, `GET /agenda?q=orcamento&limit=5`: the usual response (below), with only the
+matching events and `total` counting them:
+
+```json
+{
+  "items": [
+    {
+      "id": "ar-2026-12-12-plenario",
+      "kind": "parliament",
+      "title": "Plenário",
+      "summary": "Votação final global do Orçamento do Estado para 2027",
+      "start": "2026-12-12T15:00:00+00:00"
+    }
+  ],
+  "nextCursor": null,
+  "total": 1
+}
+```
+
+(Items trimmed; each has the full shape below.)
 
 ## Response
 

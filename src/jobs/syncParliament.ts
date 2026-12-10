@@ -7,6 +7,8 @@ import { syncParliament } from "../parliament/sync.js";
 import { resolvePredictions } from "../predictions/index.js";
 import { openVoteRounds } from "../predictions/rounds.js";
 import { createRevalidator } from "../revalidate.js";
+import { recordImport, type ImportedFile } from "../sources/importLog.js";
+import type { Dataset } from "../parliament/openData.js";
 
 /** How far back to look for news that new initiatives or deputies now match. */
 const RELINK_DAYS = 30;
@@ -32,7 +34,11 @@ const step = async (name: string, run: () => Promise<unknown>) => {
 
 try {
   await step("parliament", async () => {
-    const stats = await syncParliament(db, createOpenDataClient({ legislature: config.PARLIAMENT_LEGISLATURE }));
+    const read: { dataset: Dataset; file: ImportedFile; records: number | null }[] = [];
+    const client = createOpenDataClient({ legislature: config.PARLIAMENT_LEGISLATURE, onFile: (dataset, file, records) => read.push({ dataset, file, records }) });
+    const stats = await syncParliament(db, client);
+    // Each file this import read, in the import log (src/sources/importLog.ts).
+    for (const r of read) await recordImport(db, { source: "parliament", dataset: `${r.dataset}-${config.PARLIAMENT_LEGISLATURE}`, file: r.file, records: r.records });
     for (const warning of stats.warnings) console.warn(`Warning: ${warning}`);
     return { ...stats, warnings: stats.warnings.length };
   });

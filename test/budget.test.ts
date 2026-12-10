@@ -4,8 +4,9 @@ import { buildApp } from "../src/app.js";
 import { AFTER_VOTE_NOTES, IMPLEMENTATION_STATUSES, syncAfterVoteNotes, type AfterVoteNote } from "../src/budget/afterVote.js";
 import { budgetBillYear, syncCurrentBudgetBills } from "../src/budget/bills.js";
 import { parseProposals, partyVotes, proposalResult } from "../src/budget/parse.js";
-import { findLegislatures, findProposalFiles, syncBudget } from "../src/budget/sync.js";
-import { agendaEvents, budgetBills, budgetProposals, initiatives } from "../src/db/schema.js";
+import { findLegislatures, findProposalFiles, storeBudgetYear, syncBudget } from "../src/budget/sync.js";
+import { agendaEvents, budgetBills, budgetProposals, initiatives, sourceImports } from "../src/db/schema.js";
+import { sha256 } from "../src/sources/importLog.js";
 import { sessionStage } from "../src/modules/budget/routes.js";
 import { createTestDb, resetDb } from "./helpers.js";
 
@@ -169,6 +170,15 @@ describe("syncing a Budget", () => {
     expect(await db.select().from(budgetProposals)).toHaveLength(2);
 
     expect((await syncBudget(db, { legislatures: ["IX"], fetchFn: site(() => text) })).warnings).toEqual(["No IX folder on the Budget dataset page"]);
+
+    // Every read is in the import log, unchanged ones too, hashed as received (the first with its byte order mark).
+    const log = await db.select().from(sourceImports).orderBy(sourceImports.id);
+    expect(log.map((r) => [r.source, r.dataset, r.records])).toEqual([
+      ["budget", "OE2027", 6], ["budget", "OE2027", 6], ["budget", "OE2027", 2], ["budget", "OE2027", 0],
+    ]);
+    expect(log[0]!.sha256).toBe(sha256(`\uFEFF${JSON.stringify(FILE)}`));
+    expect(log[0]!.bytes).toBe(Buffer.byteLength(`\uFEFF${JSON.stringify(FILE)}`));
+    expect(log[0]!.url).toBe("https://app.parlamento.pt/webutils/docs/doc.txt?path=oe27");
   });
 
   it("tries the dataset page again after a timeout, and reports a folder that keeps failing as a warning", async () => {
@@ -196,6 +206,29 @@ describe("the Budget API", () => {
   const get = (url: string) => app.inject({ method: "GET", url: `/api/v2${url}` });
   beforeEach(async () => {
     await syncBudget(db, { legislatures: ["XVII"], fetchFn: site(() => JSON.stringify(FILE)) });
+  });
+
+  it("searches every year: an exact number first, then the newest year", async () => {
+    const older = { PropostaDeAlteracao: [proposal(101, "10C", {}), proposal(102, "1843C", { Tema: "Habitação; " })] };
+    await storeBudgetYear(db, 2026, "https://x.pt/oe26", JSON.stringify(older));
+
+    const byNumber = (await get("/budget/proposals?q=1843-c")).json();
+    expect(byNumber.items.map((p: { year: number; number: string }) => [p.year, p.number])).toEqual([[2026, "1843C"]]);
+    expect(byNumber.items[0]).toHaveProperty("votes");
+
+    const both = (await get("/budget/proposals?q=10C")).json();
+    expect(both.items.map((p: { year: number; number: string }) => [p.year, p.number]).slice(0, 2)).toEqual([[2027, "10C"], [2026, "10C"]]);
+
+    const words = (await get("/budget/proposals?q=habitacao&limit=1")).json();
+    expect(words.total).toBe(2);
+    expect(words.items.map((p: { year: number; number: string }) => [p.year, p.number])).toEqual([[2027, "10C"]]);
+    const next = (await get(`/budget/proposals?q=habitacao&limit=1&cursor=${words.nextCursor}`)).json();
+    expect(next.items.map((p: { year: number; number: string }) => [p.year, p.number])).toEqual([[2026, "1843C"]]);
+    expect(next.nextCursor).toBeNull();
+
+    expect((await get("/budget/proposals")).statusCode).toBe(400);
+    // Nothing to search with: nothing found, not an error.
+    expect((await get("/budget/proposals?q=--")).json()).toEqual({ items: [], nextCursor: null, total: 0 });
   });
 
   it("lists the years we have", async () => {
