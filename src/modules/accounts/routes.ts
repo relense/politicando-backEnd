@@ -15,7 +15,7 @@ import {
   restrictionOf,
 } from "../../accounts/sessions.js";
 import { restrictedError } from "../../accounts/participant.js";
-import { GoogleError, authorizationUrl, decodeAttempt, encodeAttempt, exchangeCode, newAttempt, randomUsername, type GoogleSettings } from "../../accounts/google.js";
+import { GoogleError, authorizationUrl, decodeAttempt, encodeAttempt, exchangeCode, newAttempt, randomUsername, sameState, type GoogleSettings } from "../../accounts/google.js";
 import { readResetToken, readVerifyToken, passwordFingerprint, resetToken, verifyToken, RESET_TTL_HOURS, VERIFY_TTL_HOURS } from "../../accounts/emailTokens.js";
 import type { Db } from "../../db/client.js";
 import { type NewsletterSettings, normalEmail } from "../../newsletter/subscribe.js";
@@ -541,7 +541,7 @@ export const accountRoutes =
         const attempt = decodeAttempt(request.cookies[GOOGLE_COOKIE]);
         // One use: whatever happens next, this attempt is over.
         reply.clearCookie(GOOGLE_COOKIE, googleCookie);
-        if (!attempt || attempt.state !== request.body.state) {
+        if (!attempt || !sameState(attempt, request.body.state)) {
           throw new ApiError(400, "google_failed", "This sign-in expired or didn't start in this browser: try again");
         }
         let identity: Awaited<ReturnType<typeof exchangeCode>>;

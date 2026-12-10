@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
 /*
@@ -30,6 +30,13 @@ export interface GoogleAttempt {
   verifier: string;
   returnTo: string | null;
 }
+
+/** Whether the state Google returned is this attempt's, compared in constant time. */
+export const sameState = (attempt: GoogleAttempt, state: string) => {
+  const a = Buffer.from(attempt.state);
+  const b = Buffer.from(state);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
 
 export const newAttempt = (returnTo: string | null): GoogleAttempt => ({ state: randomToken(), nonce: randomToken(), verifier: randomToken(), returnTo });
 
