@@ -1,6 +1,7 @@
 import { Readable, Transform } from "node:stream";
 import StreamArray from "stream-json/streamers/StreamArray.js";
 import { HttpError, RETRY_DELAYS_MS, SourceUnavailableError, withRetry } from "../ingestion/retry.js";
+import { fileOf, streamDigest, type ImportedFile } from "../sources/importLog.js";
 
 /**
  * Downloads files from the parliament's open data pages (parlamento.pt › Dados Abertos).
@@ -69,6 +70,7 @@ export const createOpenDataClient = ({
   retryDelaysMs = [120_000, 300_000, 600_000],
   requestRetryDelaysMs = RETRY_DELAYS_MS,
   log = (message: string) => console.warn(message),
+  onFile,
 }: {
   legislature: string;
   fetch?: typeof fetch;
@@ -82,6 +84,8 @@ export const createOpenDataClient = ({
   /** Waits before trying one request again after a timeout, a dropped connection or a 5xx. */
   requestRetryDelaysMs?: readonly number[];
   log?: (message: string) => void;
+  /** Told about each dataset file read in full: what came back, and how many records it held (for the import log). */
+  onFile?: (dataset: Dataset, file: ImportedFile, records: number | null) => void;
 }): OpenDataLoader => {
   /** One request, failing when nothing arrives for timeoutMs (waiting for the answer or between chunks of its body). */
   const requestOnce = async (url: string) => {
@@ -134,6 +138,8 @@ export const createOpenDataClient = ({
   const retrying = { delaysMs: requestRetryDelaysMs, onRetry: (error: unknown, wait: number) => log(`${error instanceof Error ? error.message : String(error)}; trying again in ${Math.round(wait / 1000)} s`) };
   /** Pages and whole files: the read is tried again too. */
   const get = (url: string) => withRetry(async () => (await requestOnce(url)).text(), retrying);
+  /** A whole file as received, so its hash matches the file a reader downloads (BOM and all). */
+  const getBytes = (url: string) => withRetry(async () => new Uint8Array(await (await requestOnce(url)).arrayBuffer()), retrying);
   /** A streamed file: only getting its answer is tried again (what was already read can't be taken back). */
   const request = (url: string) => withRetry(() => requestOnce(url), retrying);
 
@@ -161,15 +167,35 @@ export const createOpenDataClient = ({
   return {
     json: async (dataset) => {
       const url = await fileUrl(dataset);
-      const text = (await get(url)).replace(/^\uFEFF/, "");
+      const raw = await getBytes(url);
+      // TextDecoder drops a byte order mark.
+      const text = new TextDecoder().decode(raw);
       // The site sometimes answers a file's address with a web page while it republishes.
       if (/^\s*</.test(text)) throw new SourceUnavailableError(`${url} answered with a web page, not JSON`);
-      return JSON.parse(text);
+      const parsed: unknown = JSON.parse(text);
+      onFile?.(dataset, fileOf(url, raw), Array.isArray(parsed) ? parsed.length : null);
+      return parsed;
     },
     items: async function* (dataset) {
-      const response = await request(await fileUrl(dataset));
+      const url = await fileUrl(dataset);
+      const response = await request(url);
       if (!response.body) throw new Error(`Empty response for ${dataset}`);
-      yield* streamJsonArray(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream));
+      const digest = streamDigest();
+      const tapped = response.body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+          transform: (chunk, out) => {
+            digest.update(chunk);
+            out.enqueue(chunk);
+          },
+        }),
+      );
+      let records = 0;
+      for await (const item of streamJsonArray(Readable.fromWeb(tapped as import("node:stream/web").ReadableStream))) {
+        records++;
+        yield item;
+      }
+      // Only a file read to the end: one stopped early isn't what the source holds.
+      onFile?.(dataset, digest.done(url), records);
     },
   };
 };

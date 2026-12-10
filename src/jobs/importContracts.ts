@@ -4,6 +4,7 @@ import { createDb } from "../db/client.js";
 import { contractImports } from "../db/schema.js";
 import { contractFileRecords, fetchContractFiles, importContracts } from "../contracts/import.js";
 import { refreshPartyStats } from "../contracts/partyStats.js";
+import { recordImport, type ImportedFile } from "../sources/importLog.js";
 
 /*
  * Imports public contracts from BASE's open data (one file per year, regenerated weekly).
@@ -47,8 +48,9 @@ try {
     }
     const started = Date.now();
     let stats;
+    const downloaded: { file?: ImportedFile } = {};
     try {
-      stats = await importContracts(db, contractFileRecords(file.url), {
+      stats = await importContracts(db, contractFileRecords(file.url, (f) => (downloaded.file = f)), {
         onProgress: (s) => s.imported % 50_000 === 0 && console.log(`${file.year}: ${s.imported} contracts`),
       });
     } catch (error) {
@@ -64,6 +66,8 @@ try {
         target: contractImports.year,
         set: { sourceModified: file.modified, contracts: stats.imported, importedAt: new Date() },
       });
+    // The zip as downloaded, in the import log (src/sources/importLog.ts).
+    if (downloaded.file) await recordImport(db, { source: "contracts", dataset: String(file.year), file: downloaded.file, records: stats.imported });
     imported.push(file.year);
     console.log(JSON.stringify({ year: file.year, ...stats, seconds: Math.round((Date.now() - started) / 1000) }));
   }

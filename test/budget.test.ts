@@ -5,7 +5,8 @@ import { AFTER_VOTE_NOTES, IMPLEMENTATION_STATUSES, syncAfterVoteNotes, type Aft
 import { budgetBillYear, syncCurrentBudgetBills } from "../src/budget/bills.js";
 import { parseProposals, partyVotes, proposalResult } from "../src/budget/parse.js";
 import { findLegislatures, findProposalFiles, syncBudget } from "../src/budget/sync.js";
-import { agendaEvents, budgetBills, budgetProposals, initiatives } from "../src/db/schema.js";
+import { agendaEvents, budgetBills, budgetProposals, initiatives, sourceImports } from "../src/db/schema.js";
+import { sha256 } from "../src/sources/importLog.js";
 import { sessionStage } from "../src/modules/budget/routes.js";
 import { createTestDb, resetDb } from "./helpers.js";
 
@@ -169,6 +170,15 @@ describe("syncing a Budget", () => {
     expect(await db.select().from(budgetProposals)).toHaveLength(2);
 
     expect((await syncBudget(db, { legislatures: ["IX"], fetchFn: site(() => text) })).warnings).toEqual(["No IX folder on the Budget dataset page"]);
+
+    // Every read is in the import log, unchanged ones too, hashed as received (the first with its byte order mark).
+    const log = await db.select().from(sourceImports).orderBy(sourceImports.id);
+    expect(log.map((r) => [r.source, r.dataset, r.records])).toEqual([
+      ["budget", "OE2027", 6], ["budget", "OE2027", 6], ["budget", "OE2027", 2], ["budget", "OE2027", 0],
+    ]);
+    expect(log[0]!.sha256).toBe(sha256(`\uFEFF${JSON.stringify(FILE)}`));
+    expect(log[0]!.bytes).toBe(Buffer.byteLength(`\uFEFF${JSON.stringify(FILE)}`));
+    expect(log[0]!.url).toBe("https://app.parlamento.pt/webutils/docs/doc.txt?path=oe27");
   });
 
   it("tries the dataset page again after a timeout, and reports a folder that keeps failing as a warning", async () => {

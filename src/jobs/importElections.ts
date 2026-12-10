@@ -1,11 +1,12 @@
 import { loadDatabaseConfig } from "../config.js";
 import { createDb } from "../db/client.js";
-import { ELECTIONS } from "../elections/catalog.js";
+import { ELECTIONS, sourceUrl } from "../elections/catalog.js";
 import { importCandidates } from "../elections/candidates.js";
 import { HISTORIC_LEGISLATIVAS, importHistoricLegislativas } from "../elections/historic.js";
 import { importElection } from "../elections/import.js";
 import { importMayors } from "../elections/mayors.js";
 import { createPoliteClient } from "../ingestion/politeClient.js";
+import { notingPages, recordImport } from "../sources/importLog.js";
 
 /*
  * One-off import of election results, and the candidate lists where the site has them. Not
@@ -34,19 +35,23 @@ const config = loadDatabaseConfig();
 const { db, pool } = createDb(config.DATABASE_URL);
 // The results site has no robots.txt and serves static files; one request per second is gentle.
 const client = createPoliteClient({ defaultDelayMs: 1_000 });
+// Every results file read goes in the import log (src/sources/importLog.ts), one row per election.
+const pages = notingPages(client);
 
 try {
   if (historic.length > 0) console.log(JSON.stringify({ historic: await importHistoricLegislativas(db, historic) }));
   for (const election of chosen) {
     // One election failing (a download that didn't come through) doesn't stop the others.
+    pages.take();
     try {
-      const stats = await importElection(db, client, election, {
+      const stats = await importElection(db, pages.source, election, {
         parishes: args.includes("--parishes"),
         refresh: args.includes("--refresh"),
         onProgress: (message) => console.log(message),
       });
-      const candidates = await importCandidates(db, client, election);
-      const mayors = await importMayors(db, client, election);
+      const candidates = await importCandidates(db, pages.source, election);
+      const mayors = await importMayors(db, pages.source, election);
+      await recordImport(db, { source: "elections", dataset: election.id, file: { url: sourceUrl(election), files: pages.take() }, records: stats.places });
       console.log(JSON.stringify({ election: election.id, ...stats, candidates, ...(mayors.candidates > 0 && { mayors }) }));
     } catch (error) {
       console.error(`${election.id} failed:`, error instanceof Error ? error.message : error);
