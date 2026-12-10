@@ -10,6 +10,7 @@ import { parseMedia, slugify } from "../../editorial/media.js";
 import { ApiError, notFound } from "../../errors.js";
 import { postVoterKey } from "../../forums/identity.js";
 import type { Revalidate } from "../../revalidate.js";
+import { matchesText } from "../search.js";
 import { errorSchema } from "../shared.js";
 
 const kindSchema = z.enum(["article", "opinion", "podcast", "interview", "video"]);
@@ -149,6 +150,13 @@ export const editorialRoutes =
             featured: z.enum(["true", "false"]).optional().describe("true: the front-page picks"),
             kind: kindSchema.optional(),
             tag: z.string().max(40).optional(),
+            q: z
+              .string()
+              .trim()
+              .min(2)
+              .max(200)
+              .optional()
+              .describe("Words in the title, subtitle or text (Portuguese stemming; case and accents ignored)"),
             page: z.coerce.number().int().min(1).max(1000).default(1),
             limit: z.coerce.number().int().min(1).max(50).default(10),
           }),
@@ -156,9 +164,10 @@ export const editorialRoutes =
         },
       },
       async (request) => {
-        const { sort, days, featured, kind, tag, page, limit } = request.query;
+        const { sort, days, featured, kind, tag, q, page, limit } = request.query;
         const where = and(
           eq(editorialPosts.status, "published"),
+          q ? matchesText(sql`${editorialPosts.title} || ' ' || coalesce(${editorialPosts.subtitle}, '') || ' ' || ${editorialPosts.body}`, q) : undefined,
           featured ? eq(editorialPosts.featured, featured === "true") : undefined,
           kind ? eq(editorialPosts.kind, kind) : undefined,
           tag ? arrayContains(editorialPosts.tags, [tag.toLowerCase()]) : undefined,

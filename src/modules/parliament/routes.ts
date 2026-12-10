@@ -3,14 +3,15 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { STAGE_GROUP, STAGE_GROUP_SQL, STAGE_GROUPS, TOPICS, plainStatus, plainTitle, plainType, type PlainStatusInput } from "../../parliament/plain.js";
 import type { Db } from "../../db/client.js";
-import { articles, deputies, initiatives, parties } from "../../db/schema.js";
+import { articles, deputies, initiatives, parties, type VoteRecord } from "../../db/schema.js";
 import { ApiError, notFound } from "../../errors.js";
 import { ASOF_DESCRIPTION, parliamentAsOf } from "../../parliament/asOf.js";
 import { deputyVote, groupOn, groupPosition, wasSitting } from "../../parliament/deputyVotes.js";
 import { partySlugForGroup } from "../../parliament/groups.js";
 import { PRESIDENTS } from "../../presidency/presidents.js";
 import { SEAT_MAP_HEIGHT, SEAT_MAP_LEGISLATURE, SEAT_MAP_SOURCE, SEATS } from "../../parliament/seatMap.js";
-import { articleColumns, articleSchema } from "../articles/routes.js";
+import { articleColumns, articleSchema, decodeOffset, encodeOffset } from "../articles/routes.js";
+import { matchesText } from "../search.js";
 import { errorSchema } from "../shared.js";
 import { votedInitiatives } from "./votesCache.js";
 
@@ -784,6 +785,68 @@ export const parliamentRoutes =
           .orderBy(desc(articles.publishedAt), desc(articles.id))
           .limit(10);
         return { ...withPlain(row), articles: news.map((a) => ({ ...a, publishedAt: a.publishedAt.toISOString() })) };
+      },
+    );
+
+    app.get(
+      "/votes",
+      {
+        schema: {
+          tags: ["parliament"],
+          summary: "Plenary votes of the current legislature, newest first; q finds them by the initiative's words or number",
+          description:
+            "One item per vote: an initiative voted several times (general principles, final overall vote...) has one per vote. " +
+            'With q, votes on an initiative whose number is q ("377" or "377/XVII") come first.',
+          querystring: z.object({
+            q: z
+              .string()
+              .trim()
+              .min(1)
+              .max(200)
+              .optional()
+              .describe("Words in the initiative's title (Portuguese stemming; case and accents ignored), or its number"),
+            cursor: z.string().max(200).optional().describe("The nextCursor of the previous page"),
+            limit: z.coerce.number().int().min(1).max(50).default(10),
+          }),
+          response: {
+            200: z.object({
+              items: z.array(
+                voteSchema.extend({
+                  initiative: z.object({ id: z.number(), type: z.string(), number: z.string(), title: z.string() }),
+                }),
+              ),
+              nextCursor: z.string().nullable(),
+              total: z.number(),
+            }),
+            400: errorSchema,
+          },
+        },
+      },
+      async (request) => {
+        const { q, cursor, limit } = request.query;
+        const offset = cursor ? decodeOffset(cursor) : 0;
+        const number = q ? /^(\d+)(?:\/[IVXLC]+)?$/i.exec(q.replace(/\s+/g, ""))?.[1] : undefined;
+        const exact = number ? sql`initiatives.number = ${number}` : sql`false`;
+        const where = q ? (number ? sql`(${exact} or ${matchesText(sql`initiatives.title`, q)})` : matchesText(sql`initiatives.title`, q)) : sql`true`;
+        const from = sql`from initiatives cross join lateral jsonb_array_elements(initiatives.votes) with ordinality as e(vote, n) where ${where}`;
+        const [rows, counted] = await Promise.all([
+          db.execute<{ id: number; type: string; number: string; title: string; vote: VoteRecord }>(sql`
+            select initiatives.id, initiatives.type, initiatives.number, initiatives.title, e.vote ${from}
+            order by ${number ? sql`(${exact}) desc, ` : sql``}e.vote->>'date' desc, initiatives.id desc, e.n desc
+            limit ${limit + 1} offset ${offset}`),
+          db.execute<{ total: number }>(sql`select count(*)::int as total ${from}`),
+        ]);
+        const page = rows.rows.slice(0, limit);
+        return {
+          items: page.map((r) => ({
+            ...r.vote,
+            absent: r.vote.absent ?? [],
+            named: r.vote.named ?? [],
+            initiative: { id: r.id, type: r.type, number: r.number, title: r.title },
+          })),
+          nextCursor: rows.rows.length > limit ? encodeOffset(offset + limit) : null,
+          total: counted.rows[0]?.total ?? 0,
+        };
       },
     );
   };

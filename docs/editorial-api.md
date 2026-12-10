@@ -12,6 +12,38 @@ Query: `featured=true|false`, `kind` (`article`, `opinion`, `podcast`, `intervie
 `popular`), `page`, `limit` (1-50, default 10). Published posts only, newest first, or most
 read with `sort=popular` (see [Most read](#most-read)).
 
+**Search (new):** `q` (2–200 characters) finds posts by words in the title, subtitle or text,
+the daily «O que aconteceu» posts included. Same rule as `GET /initiatives`: Portuguese
+stemming ("aprovar" finds "aprovou", "habitações" finds "habitação"), or every word found
+somewhere in the text, ignoring case and accents ("orcamento" finds "Orçamento"). It combines
+with the other filters and keeps the order (newest first, or `sort=popular`); `total` counts
+the matches. Shorter than 2 characters: 400.
+
+`GET /editorial?q=orcamento&limit=3`:
+
+```json
+{
+  "items": [
+    {
+      "id": 41,
+      "slug": "o-que-aconteceu-9-de-dezembro-de-2026",
+      "kind": "article",
+      "title": "O que aconteceu a 9 de dezembro",
+      "subtitle": null,
+      "authorName": "Politicando",
+      "publishedAt": "2026-12-09T20:00:00.000Z",
+      "aiGenerated": true,
+      "humanReviewed": false,
+      "views": 120,
+      "commentCount": 2
+    }
+  ],
+  "total": 1
+}
+```
+
+(Items have the full shape shown below; trimmed here.)
+
 ```json
 {
   "items": [

@@ -331,6 +331,52 @@ group they sat for on that day (from the parliament's group history), so a "Nome
 exception from before a move to PS still counts as `named`. The vote lists for deputies and
 parties are kept in memory between parliament syncs.
 
+## `GET /votes` (new)
+
+The current legislature's plenary votes, **one item per vote**, newest first. An initiative
+voted several times (general principles, then the final overall vote...) has one item per
+vote. With `q`, it's the site search's votes section.
+
+| query | what |
+| --- | --- |
+| `q` | Optional (1–200 characters). Words in the initiative's title (Portuguese stemming, or every word ignoring case and accents, as in `GET /initiatives`), or its number: `377` or `377/XVII` |
+| `limit` | 1–50, default 10 |
+| `cursor` | The `nextCursor` of the previous page (400 `invalid_cursor` if it isn't one) |
+
+When `q` is a number, votes on initiatives with that number come first. Several types share
+numbers (Projeto de Lei 377 and Projeto de Resolução 377), so show `initiative.type`. Titles
+that merely contain the number come after them.
+
+Each item is a vote in the same shape as `votes` on `GET /initiatives/:id`, plus its
+initiative:
+
+`GET /votes?q=arrendamento&limit=5`:
+
+```jsonc
+{
+  "items": [
+    {
+      "id": "136457",
+      "date": "2026-11-20",
+      "phase": "Votação final global",
+      "result": "Aprovado",
+      "unanimous": false,
+      "favor": [{ "party": "psd", "count": null }, { "party": "ps", "count": null }],
+      "against": [{ "party": "chega", "count": null }],
+      "abstention": [{ "party": "il", "count": null }],
+      "absent": [],
+      "named": [],
+      "initiative": { "id": 315402, "type": "Projeto de Lei", "number": "377", "title": "Regime de arrendamento acessível" }
+    }
+  ],
+  "nextCursor": "eyJvZmZzZXQiOjV9",
+  "total": 12
+}
+```
+
+Link each item to its initiative's page (`initiative.id`, as in `GET /initiatives/:id`). `result` is as the parliament
+writes it ("Aprovado", "Rejeitado"...).
+
 ## News about a deputy
 
 - Every article in `/articles` now has `deputies: [{ id, name, party }]`, next to `parties`.

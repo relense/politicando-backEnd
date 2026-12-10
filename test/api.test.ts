@@ -578,6 +578,7 @@ describe("platform", () => {
       "/api/v2/auth/password/reset",
       "/api/v2/auth/register",
       "/api/v2/budget",
+      "/api/v2/budget/proposals",
       "/api/v2/budget/{year}/proposals",
       "/api/v2/budget/{year}/proposals/{id}",
       "/api/v2/budget/{year}/summary",
@@ -673,6 +674,7 @@ describe("platform", () => {
       "/api/v2/stories/{id}/vote",
       "/api/v2/timeline",
       "/api/v2/today",
+      "/api/v2/votes",
       "/media/{file}",
     ]);
   });

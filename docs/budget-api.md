@@ -194,6 +194,45 @@ Each item:
   party lines.
 - Parties are listed in the source's order (by seats).
 
+## GET /budget/proposals (search every year, new)
+
+The site search's Budget section: proposals from **every** Budget year, each item exactly as in
+`GET /budget/:year/proposals` (with its `year`).
+
+| query | what |
+| --- | --- |
+| `q` | Required (1–200 characters). Words in the number, title, article or topics, ignoring case and accents, or a proposal number |
+| `limit` | 1–50, default 5 |
+| `cursor` | The `nextCursor` of the previous page |
+
+Order: **an exact number match first** (`1843C`, also typed `1843-c` or `1843 C`), then the
+newest year first, then the latest vote. Within a year the order is the same as
+`sort=voted`. The same number in two years gives both, newest year first. A `q` with no
+letters or digits finds nothing (200, empty list).
+
+`GET /budget/proposals?q=1843C&limit=5`:
+
+```jsonc
+{
+  "items": [
+    {
+      "id": 31877,
+      "year": 2027,
+      "number": "1843C",
+      "title": "Artigo 116.º-A (Isenção de IMT na primeira habitação)",
+      "article": "Artigo 116.º-A",
+      "topics": ["Habitação"],
+      "result": "rejected",
+      "lastVotedOn": "2026-11-21",
+      "votes": [ /* as in /budget/:year/proposals */ ]
+      // ...every other field of a proposal
+    }
+  ],
+  "nextCursor": "eyJvZmZzZXQiOjV9",
+  "total": 7
+}
+```
+
 ## GET /budget/:year/proposals/:id
 
 One item, as above, plus its news and statements. 404 for an unknown id, or one from another year.
