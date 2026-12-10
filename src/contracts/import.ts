@@ -3,7 +3,7 @@ import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { inArray } from "drizzle-orm";
 import type { Db } from "../db/client.js";
@@ -12,6 +12,7 @@ import { overwriteAll } from "../db/upsert.js";
 import { USER_AGENT } from "../ingestion/politeClient.js";
 import { fetchJson } from "../ingestion/retry.js";
 import { streamJsonArray } from "../parliament/openData.js";
+import { streamDigest, type ImportedFile } from "../sources/importLog.js";
 import { CONTRACTS_DATASET, parseContract, parseResources, placeMatcher, type ParsedContract } from "./base.js";
 
 const BATCH = 500;
@@ -87,7 +88,7 @@ export const fetchContractFiles = async (fetchImpl: typeof fetch = fetch) => {
  * Downloads one yearly zip and streams the JSON array inside it. Uses the system's `unzip`
  * (the files are hundreds of MB unpacked, so they are never held in memory).
  */
-export async function* contractFileRecords(url: string): AsyncIterable<unknown> {
+export async function* contractFileRecords(url: string, onDownloaded?: (file: ImportedFile) => void): AsyncIterable<unknown> {
   const dir = await mkdtemp(join(tmpdir(), "base-contracts-"));
   try {
     const zip = join(dir, "contracts.zip");
@@ -95,7 +96,18 @@ export async function* contractFileRecords(url: string): AsyncIterable<unknown> 
       try {
         const response = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(30 * 60_000) });
         if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} for ${url}`);
-        await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream), createWriteStream(zip));
+        const digest = streamDigest();
+        await pipeline(
+          Readable.fromWeb(response.body as import("node:stream/web").ReadableStream),
+          new Transform({
+            transform(chunk: Buffer, _encoding, done) {
+              digest.update(chunk);
+              done(null, chunk);
+            },
+          }),
+          createWriteStream(zip),
+        );
+        onDownloaded?.(digest.done(url));
         break;
       } catch (error) {
         if (attempt >= 3) throw error;

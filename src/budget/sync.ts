@@ -3,7 +3,8 @@ import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { budgetProposals, budgetSources, budgetVotes } from "../db/schema.js";
 import { findFolderLink } from "../parliament/openData.js";
-import { fetchText, RETRY_DELAYS_MS } from "../ingestion/retry.js";
+import { fetchText, fetchWithRetry, RETRY_DELAYS_MS } from "../ingestion/retry.js";
+import { fileOf, recordImport } from "../sources/importLog.js";
 import { parseProposals } from "./parse.js";
 
 /*
@@ -45,11 +46,13 @@ export interface BudgetSyncResult {
 const CHUNK = 500;
 
 /** Replaces one year's proposals and votes with the file's, unless it's the file already stored. */
-export const storeBudgetYear = async (db: Db, year: number, url: string, text: string): Promise<BudgetSyncResult> => {
+export const storeBudgetYear = async (db: Db, year: number, url: string, text: string, raw: Uint8Array | string = text): Promise<BudgetSyncResult> => {
   const hash = createHash("sha256").update(text).digest("hex");
   const proposals = parseProposals(JSON.parse(text.replace(/^﻿/, "")), year);
   const votes = proposals.flatMap((p) => p.votes.map((v) => ({ ...v, proposalId: p.id })));
   const result = { year, proposals: proposals.length, votes: votes.length, ambiguous: votes.filter((v) => v.ambiguity).length };
+  // Every read goes in the import log, changed or not: an unchanged hash shows the file said the same that day.
+  await recordImport(db, { source: "budget", dataset: `OE${year}`, file: fileOf(url, raw), records: proposals.length });
   const [stored] = await db.select({ hash: budgetSources.hash }).from(budgetSources).where(eq(budgetSources.year, year));
   if (stored?.hash === hash) return { ...result, changed: false };
   // An empty file (a Budget rejected before amendments, or a bad download) never wipes a year we have.
@@ -82,8 +85,10 @@ export const syncBudget = async (
   }: { legislatures: string[] | "all"; fetchFn?: typeof fetch; timeoutMs?: number; retryDelaysMs?: readonly number[] },
 ) => {
   // Tried again on a timeout or a 5xx: one slow answer from parlamento.pt shouldn't fail the run.
-  const get = (url: string) =>
-    fetchText(url, { fetchFn, timeoutMs, delaysMs: retryDelaysMs, onRetry: (error, wait) => console.warn(`${error instanceof Error ? error.message : String(error)}; trying again in ${wait / 1000} s`) });
+  const options = { fetchFn, timeoutMs, delaysMs: retryDelaysMs, onRetry: (error: unknown, wait: number) => console.warn(`${error instanceof Error ? error.message : String(error)}; trying again in ${wait / 1000} s`) };
+  const get = (url: string) => fetchText(url, options);
+  // The proposal files as received, for the import log's hash (the text drops a byte order mark).
+  const getBytes = (url: string) => fetchWithRetry(url, async (r) => new Uint8Array(await r.arrayBuffer()), options);
   const page = await get(BUDGET_DATASET_PAGE);
   const wanted = legislatures === "all" ? findLegislatures(page) : legislatures;
   const results: BudgetSyncResult[] = [];
@@ -103,7 +108,9 @@ export const syncBudget = async (
     }
     for (const file of files) {
       try {
-        results.push(await storeBudgetYear(db, file.year, file.url, await get(file.url)));
+        const raw = await getBytes(file.url);
+        // Decoded as response.text() would (UTF-8, without the byte order mark): budget_sources' hash is of this text.
+        results.push(await storeBudgetYear(db, file.year, file.url, new TextDecoder().decode(raw), raw));
       } catch (error) {
         warnings.push(`OE${file.year}: ${error instanceof Error ? error.message : String(error)}`);
       }

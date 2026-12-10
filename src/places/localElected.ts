@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { localElected, localElectedSources } from "../db/schema.js";
+import { byteLength, recordImport } from "../sources/importLog.js";
 import { placeNameKey } from "../elections/maiV3.js";
 
 /*
@@ -169,6 +170,8 @@ export const importLocalElected = async (db: Db, file: LocalElectedFile) => {
       });
   });
   const stored = await db.select({ n: sql<number>`count(*)::int` }).from(localElected).where(eq(localElected.electionId, file.election));
+  // The file is committed to the repo (its history keeps each version); the log notes when each was loaded.
+  await recordImport(db, { source: "local_elected", dataset: `${file.election}@${file.source.asOf}`, file: { url: file.source.url, sha256: hash, bytes: byteLength(JSON.stringify(file)) }, records: file.bodies.length });
   return { election: file.election, bodies: file.bodies.length, members: stored[0]?.n ?? 0, unmatched, unreadable, mismatched };
 };
 

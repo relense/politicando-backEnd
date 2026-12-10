@@ -1,9 +1,10 @@
-import { desc } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../../db/client.js";
 import { podcastEpisodes } from "../../db/schema.js";
 import { notFound } from "../../errors.js";
+import { matchesText } from "../search.js";
 import { errorSchema } from "../shared.js";
 import { episodeEmbedUrl, episodeUrl, showEmbedUrl, showUrl } from "../../podcast/spotify.js";
 
@@ -45,19 +46,35 @@ export const podcastRoutes =
         schema: {
           tags: ["editorial"],
           summary: "Our podcast: the newest episode (for the play bar) and the ones before it",
-          querystring: z.object({ limit: z.coerce.number().int().min(1).max(50).default(10) }),
+          querystring: z.object({
+            limit: z.coerce.number().int().min(1).max(50).default(10),
+            q: z
+              .string()
+              .trim()
+              .min(2)
+              .max(200)
+              .optional()
+              .describe("Words in the episode's title, across every episode we have (Portuguese stemming; case and accents ignored). Filters `episodes` only: `latest` is still the newest episode"),
+          }),
           response: {
             200: z.object({
               show: z.object({ url: z.string(), embedUrl: z.string() }),
               latest: episodeSchema.nullable().describe("Null until the first episode is read"),
-              episodes: z.array(episodeSchema).describe("Newest first, latest included; only those seen since we started reading"),
+              episodes: z
+                .array(episodeSchema)
+                .describe("Newest first, latest included (unless q leaves it out); only those seen since we started reading"),
             }),
           },
         },
       },
       async (request) => {
-        const rows = await db.select().from(podcastEpisodes).orderBy(desc(podcastEpisodes.publishedAt)).limit(request.query.limit);
-        const episodes = rows.map((r) => ({
+        const { limit, q } = request.query;
+        const newest = () => db.select().from(podcastEpisodes).orderBy(desc(podcastEpisodes.publishedAt));
+        const [rows, [latestRow]] = await Promise.all([
+          q ? newest().where(matchesText(sql`${podcastEpisodes.title}`, q)).limit(limit) : newest().limit(limit),
+          q ? newest().limit(1) : Promise.resolve([undefined]),
+        ]);
+        const present = (r: typeof podcastEpisodes.$inferSelect) => ({
           id: r.id,
           title: r.title,
           publishedAt: r.publishedAt.toISOString(),
@@ -66,8 +83,10 @@ export const podcastRoutes =
           url: episodeUrl(r.id),
           embedUrl: episodeEmbedUrl(r.id),
           ...EPISODE_PRODUCTION,
-        }));
-        return { show: { url: showUrl, embedUrl: showEmbedUrl }, latest: episodes[0] ?? null, episodes };
+        });
+        const episodes = rows.map(present);
+        const latest = q ? (latestRow ? present(latestRow) : null) : (episodes[0] ?? null);
+        return { show: { url: showUrl, embedUrl: showEmbedUrl }, latest, episodes };
       },
     );
 

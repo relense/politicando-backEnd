@@ -404,6 +404,50 @@ export const budgetRoutes =
     );
 
     app.get(
+      "/budget/proposals",
+      {
+        schema: {
+          tags: ["budget"],
+          summary: "Search proposals across every Budget year: an exact number first, then the newest year first",
+          querystring: z.object({
+            q: z.string().trim().min(1).max(200).describe('Words in the number, title, article or topics, or a proposal number ("1843C")'),
+            cursor: z.string().max(200).optional(),
+            limit: z.coerce.number().int().min(1).max(50).default(5),
+          }),
+          response: { 200: z.object({ items: z.array(proposalSchema), nextCursor: z.string().nullable(), total: z.number() }), 400: errorSchema },
+        },
+      },
+      async (request, reply) => {
+        const { q, cursor, limit } = request.query;
+        const offset = cursor ? decodeCursor(cursor) : 0;
+        const words = searchWords(q);
+        const number = q.toUpperCase().replace(/[^0-9A-Z]/g, "");
+        const exact = number ? sql`upper(regexp_replace(${budgetProposals.number}, '[^0-9A-Za-z]', '', 'g')) = ${number}` : sql`false`;
+        const byWords = words.length > 0 ? and(...words.map((w) => sql`${budgetProposals.searchText} like ${`%${escapeLike(w)}%`}`)) : undefined;
+        const where = byWords ? sql`(${exact} or ${byWords})` : exact;
+        const [rows, [{ total } = { total: 0 }]] = await Promise.all([
+          db
+            .select()
+            .from(budgetProposals)
+            .where(where)
+            .orderBy(
+              ...(number ? [sql`(${exact}) desc`] : []),
+              desc(budgetProposals.year),
+              sql`${budgetProposals.lastVotedOn} desc nulls last`,
+              sql`nullif(regexp_replace(${budgetProposals.number}, '\\D.*$', ''), '')::int nulls last`,
+              budgetProposals.number,
+              budgetProposals.id,
+            )
+            .limit(limit + 1)
+            .offset(offset),
+          db.select({ total: sql<number>`count(*)::int` }).from(budgetProposals).where(where),
+        ]);
+        reply.header("Cache-Control", PUBLIC);
+        return { items: await hydrate(rows.slice(0, limit)), nextCursor: rows.length > limit ? encodeCursor(offset + limit) : null, total };
+      },
+    );
+
+    app.get(
       "/budget/:year/proposals",
       {
         schema: {

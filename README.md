@@ -144,6 +144,13 @@ rectification (update `AS_OF` in `src/jobs/fetchLocalElected.ts`).
 `GET /sitemap` lists every indexable page for the frontend's sitemap; `docs/seo.md` is the
 search brief for the frontend.
 
+## Import log
+
+Every import (parliament, Budget, contracts, Government, President, elections, local elected)
+adds a row to `source_imports`: the source's address, when it was read, and the SHA-256 and
+size of what came back. Rows are never changed or deleted, so they show what a source said on
+a given day. What each source logs, how to query it, and retention: `docs/data-sources.md`.
+
 ## Public contracts
 
 `npm run contracts:import` downloads public contracts from BASE (IMPIC's open data on

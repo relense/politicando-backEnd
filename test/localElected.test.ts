@@ -183,6 +183,9 @@ describe("local elected officials by name", () => {
     expect(await importLocalElected(db, fixed)).toMatchObject({ members: 11, mismatched: [] });
     const [row] = (await db.execute<{ as_of: string }>(sql`select as_of::text from local_elected_sources`)).rows;
     expect(row?.as_of).toBe("2026-09-01");
+    // The import log has each version loaded, not the skipped run.
+    const log = (await db.execute<{ dataset: string; records: number }>(sql`select dataset, records from source_imports order by id`)).rows;
+    expect(log).toEqual([{ dataset: `${ELECTION}@2026-08-06`, records: 5 }, { dataset: `${ELECTION}@2026-09-01`, records: 5 }]);
   });
 
   it("waits for the election's results before loading names", async () => {
