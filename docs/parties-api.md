@@ -61,7 +61,8 @@ with ties in name order.
   report of the vote). Every date comes with its source; null (hide it) for Isabel Mendes Lopes
   and Élvio Sousa, where no source gave the day.
 - **`coLeaders` (new):** Livre is led by two spokespeople, Isabel Mendes Lopes (`leader`) and
-  Jorge Pinto (`coLeaders[0]`). Show both, side by side, with the same title. `[]` for every
+  Jorge Pinto (`coLeaders[0]`). Show both, side by side, with the same title: each co-leader now
+  carries its own `title` ("Porta-voz do LIVRE"), so label it with that, never "Líder". `[]` for every
   other party. (Rui Tavares stopped being spokesperson in July 2026; the list now says so.)
 
 ## `GET /parties/:slug/votes`

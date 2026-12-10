@@ -60,6 +60,7 @@ const partySchema = z.object({
         .array(
           z.object({
             name: z.string(),
+            title: z.string().describe('The same post as the leader\'s: "Porta-voz do LIVRE"'),
             deputyId: z.number().nullable(),
             governmentMemberId: z.string().nullable(),
             photoUrl: z.string().nullable(),
@@ -180,7 +181,7 @@ export const partyRoutes =
         const leaders = new Map(
           PARTY_LEADERS_LIST.map(({ party, coLeaders = [], ...l }) => [
             party,
-            { ...l, photoUrl: photoOf(l), coLeaders: coLeaders.map((c) => ({ ...c, photoUrl: photoOf(c) })), asOf: LEADERS_AS_OF },
+            { ...l, photoUrl: photoOf(l), coLeaders: coLeaders.map((c) => ({ ...c, title: l.title, photoUrl: photoOf(c) })), asOf: LEADERS_AS_OF },
           ]),
         );
 

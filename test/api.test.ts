@@ -79,6 +79,10 @@ describe("parties", () => {
       asOf: null,
     });
     expect(body.find((party: { slug: string }) => party.slug === "ppm").leader).toBeNull();
+    // Livre's two spokespeople, each with the post's title (never left for the site to call "Líder").
+    const livre = body.find((party: { slug: string }) => party.slug === "livre").leader;
+    expect([livre.name, livre.title]).toEqual(["Isabel Mendes Lopes", "Porta-voz do LIVRE"]);
+    expect(livre.coLeaders.map((c: { name: string; title: string }) => [c.name, c.title])).toEqual([["Jorge Pinto", "Porta-voz do LIVRE"]]);
   });
 });
 
