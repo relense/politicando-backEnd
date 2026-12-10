@@ -70,6 +70,12 @@ services:
       # "Passa ou chumba": fewest picks before the website shows percentages. Empty: 5.
       - key: PREDICTION_SPLIT_MIN
         sync: false
+      # "Entrar com Google": the OAuth client's ID and secret from Google Cloud (docs/accounts-api.md).
+      # Both empty: the Google button answers 503 until they're set.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
 
   # Every 15 minutes from 06:00 to 22:50 UTC, so news shows soon after it's out. Each run only opens
   # pages it hasn't seen; the first one in the morning picks up the night's news from the feeds.

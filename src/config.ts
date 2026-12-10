@@ -59,6 +59,9 @@ const apiSchema = baseSchema.extend({
   NEWSLETTER_SECRET: z.string().min(32).optional(),
   /** "Passa ou chumba": fewest picks before the website shows the crowd's percentages (sent as minForPercent). */
   PREDICTION_SPLIT_MIN: z.coerce.number().int().min(0).default(5),
+  /** "Entrar com Google": the OAuth client from Google Cloud (docs/accounts-api.md). Both unset: the button answers 503. */
+  GOOGLE_CLIENT_ID: z.string().trim().min(1).optional(),
+  GOOGLE_CLIENT_SECRET: z.string().trim().min(1).optional(),
   /** The website (where newsletter links land) and this API's public address (used in those links). */
   SITE_URL: z.url().default("http://localhost:3000"),
   PUBLIC_API_URL: z.url().default("http://localhost:4000"),
@@ -88,6 +91,7 @@ export const apiConfigWarnings = (env: NodeJS.ProcessEnv): string[] => {
   const warnings: string[] = [];
   if (!env.SITE_URL) warnings.push("SITE_URL is not set: email links point at http://localhost:3000");
   if (!env.PUBLIC_API_URL) warnings.push("PUBLIC_API_URL is not set: uploaded image and newsletter URLs point at http://localhost:4000");
+  if (!env.GOOGLE_CLIENT_ID?.trim() !== !env.GOOGLE_CLIENT_SECRET?.trim()) warnings.push("Only one of GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET is set: Google sign-in stays off");
   if (!env.RECAPTCHA_HOSTNAMES?.trim()) warnings.push("RECAPTCHA_HOSTNAMES is empty: reCAPTCHA tokens solved on any site are accepted");
   return warnings;
 };
