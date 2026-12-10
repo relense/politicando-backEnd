@@ -38,8 +38,13 @@ type Filters = z.infer<typeof filtersSchema>;
 const conditionsOf = (f: Filters): SQL => {
   const parts: SQL[] = [sql`true`];
   if (f.procedure) parts.push(sql`c.procedure_kind = ${f.procedure}`);
-  if (f.entity) parts.push(sql`exists (select 1 from contract_parties p where p.contract_id = c.id and p.role = 'entity' and p.nif = ${f.entity})`);
-  if (f.supplier) parts.push(sql`exists (select 1 from contract_parties p where p.contract_id = c.id and p.role = 'supplier' and p.nif = ${f.supplier})`);
+  // A personal NIF only finds a foreign company with that number, never a private individual (see isPerson).
+  const party = (role: "entity" | "supplier", nif: string) =>
+    sql`exists (select 1 from contract_parties p where p.contract_id = c.id and p.role = ${role} and p.nif = ${nif}${
+      isPersonNif(nif) ? sql` and p.country is not null and p.country <> 'PRT'` : sql``
+    })`;
+  if (f.entity) parts.push(party("entity", f.entity));
+  if (f.supplier) parts.push(party("supplier", f.supplier));
   if (f.place) parts.push(sql`c.place_keys @> array[${f.place}]::text[]`);
   if (f.q) parts.push(sql`to_tsvector('portuguese', c.object) @@ websearch_to_tsquery('portuguese', ${f.q})`);
   if (f.from) parts.push(sql`c.published_at >= ${f.from}::date`);

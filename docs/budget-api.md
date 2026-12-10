@@ -41,9 +41,12 @@ Outside that, it's read once a day (06:35 UTC); a new Budget bill is noticed wit
   the measure. The same step looks for articles we collected around the proposal's dates (a week
   before it was submitted to a month after its last vote) that use those words and read like Budget
   news, then has the model read each one (the full page, or the excerpt when it's closed). It decides
-  whether the article is about **this** measure, and lists what the article reports parties or
-  politicians saying about it. Each pair is judged once. A statement is only ever what an article
-  says, always kept with that article. The article's text isn't stored. This is automatic and
+  whether the article is about **this** measure, and picks the **exact quotes** the article
+  attributes to parties or politicians about it. Each quote is then checked word for word against
+  the text the model read (quotation marks and spacing aside): anything not found, a paraphrase or
+  a slip, is dropped. No exact quote, no statement. Each pair is judged once. A statement is always
+  kept with its article; the article's text isn't stored. Statements kept before this rule (which
+  allowed paraphrases) were deleted, and those articles are judged again on the next runs. This is automatic and
   approximate: it favours a missing link over a wrong one. Needs `ANTHROPIC_API_KEY` on the
   `politicando-budget` cron; without it, this step is skipped.
 - **What's voted on which day, ahead of time:** the data file only has a vote once it's happened.
@@ -142,7 +145,11 @@ Each item:
   },
   "submittedOn": "2026-11-06",
   "lastVotedOn": "2026-11-19",
-  "plain": { "summary": "Alarga a isenção a mais imóveis para alojamento de estudantes.", "automatic": true, "updatedAt": "…" },
+  "plain": {
+    "summary": "Alarga a isenção a mais imóveis para alojamento de estudantes.", "automatic": true,
+    "aiGenerated": true, "humanReviewed": false, "reviewedAt": null,   // new, see below
+    "updatedAt": "…"
+  },
   "documentUrl": "https://app.parlamento.pt/webutils/docs/doc.pdf?path=…",
   "sourceUrl": "https://www.parlamento.pt/Cidadania/Paginas/DAOE.aspx",
   "scheduled": [{ "date": "2026-11-23", "venue": "committee", "position": 12, "scriptUrl": "https://app.parlamento.pt/webutils/docs/doc.pdf?path=…" }],
@@ -170,6 +177,8 @@ Each item:
 
 - `plain`: "O que muda", or null. When `automatic` is true a model wrote it from the PDF: label it
   ("Resumo automático") next to the "PDF oficial" link. Without it, show the title and the PDF.
+  New: `aiGenerated` (the same as `automatic`) and `humanReviewed` (always false for now: there's
+  no review step), so the label can say "Gerado por IA, sem revisão humana".
 - `scheduled`: the voting days the parliament's scripts put it on, oldest first (`[]` when none):
   `venue` is `committee` or `plenary`, `position` its place in that day's scripts for that venue,
   `scriptUrl` the script (PDF). Show "Prevista para votação a 23/11" while `result` is `pending` or
@@ -199,8 +208,13 @@ One item, as above, plus its news and statements. 404 for an unknown id, or one 
     {
       "party": { "slug": "pan", "acronym": "PAN", "name": "Pessoas–Animais–Natureza" },
       "speaker": "Inês de Sousa Real",  // null when it's the party's
-      "text": "Diz que o plano é «urgente» para os estudantes deslocados.",
-      "articleId": 51234, "articleTitle": "Parlamento aprova PNAES 2.0", "source": "publico.pt", "publishedAt": "…"
+      "text": "O plano é urgente para os estudantes deslocados.",   // the article's exact words, without quotation marks
+      "verbatim": true,                 // new: always true
+      "aiGenerated": false,             // new: the words are the article's; a model only picked them
+      "articleId": 51234, "articleTitle": "Parlamento aprova PNAES 2.0",
+      "source": "publico.pt",           // the outlet
+      "url": "https://www.publico.pt/…", // new: the original report
+      "publishedAt": "…"
     }
   ]
 }
@@ -209,9 +223,9 @@ One item, as above, plus its news and statements. 404 for an unknown id, or one 
 - `news`: articles about this proposal, newest first (link to `/article/:id`). Often empty: most
   proposals never make the news. Hide the section when it's empty.
 - `statements`: what parties and politicians said about it **according to the news**, newest first.
-  `text` is a short quote (in «» or quotes, as the article has it) or a faithful paraphrase. Always
-  show the source next to it ("segundo publico.pt", linking the article) and say these come from the
-  news, not from the parliament's record. `party` is null when the article names no party, or one we
+  `text` is always an **exact quote** from the article (never a paraphrase): show it in quotation
+  marks with the speaker, the outlet and a link to the original report (`url`), e.g. «…» — Inês de
+  Sousa Real, ao Público. Say these come from the news, not from the parliament's record. `party` is null when the article names no party, or one we
   can't tell apart (a coalition). Hide the section when it's empty.
 
 ## "Seguir" a proposal
@@ -230,11 +244,17 @@ in those days and only those votes count: **the daily summary**).
 {
   "year": 2027, "votedFrom": "2026-11-19", "votedTo": "2026-11-19",
   "proposals": 81, "votes": 84, "ambiguousVotes": 0,
+  "jointProposals": 6,               // new: proposals by more than one party (each counts once here)
+  "finalVoteIn": false,              // new: the votação final global is in
+  "awaitingPublication": 0,          // new: after the final vote, proposals with no published result yet
+  "proposalsWithTopic": 75,          // new: distinct proposals with at least one theme
+  "multiTopicProposals": 20,         // new: proposals with more than one theme
   "results": { "approved": 11, "rejected": 70, "partially_approved": 0, "pending": 0, … },
   "parties": [
     {
       "party": { "slug": "ps", "acronym": "PS", "name": "Partido Socialista" },
       "proposals": 8,                                   // it authored, alone or with others
+      "alone": 6, "joint": 2,                           // new: proposals = alone + joint
       "results": { "approved": 4, "rejected": 4, … },   // of those
       "votesOnOthers": { "favor": 12, "against": 15, "abstention": 48, "absent": 0 }
     }
@@ -278,6 +298,15 @@ in those days and only those votes count: **the daily summary**).
   almost never gives an end time (`endsAt` is then null), so a started session stays until the
   end of its day. Show "Começou às 10h00", not "a decorrer": we can't know it is still running.
 
+- **Distinct totals (new):** `proposals` counts each proposal once. A joint proposal counts for
+  every author in `parties[]`, so those add up to more than `proposals`: say "6 propostas
+  conjuntas" (`jointProposals`) and use `alone`/`joint` per party. `topics[]` counts per theme,
+  so a proposal with three themes is in three rows: use `proposalsWithTopic` as the total.
+- **"Resultado por publicar" (new):** once `finalVoteIn` is true, `awaitingPublication` counts
+  proposals still without a result in the open data (`pending` + `sent_to_plenary`). Show it as
+  "N resultados por publicar" rather than as still to be voted. 0 before the final vote.
+- **Vote order:** each proposal's `votes` are oldest first (by date, then the source's order),
+  so the last one is the latest phase (committee, then plenary).
 - `votesOnOthers` counts the group's own line on each vote (each part counts) on proposals it
   didn't author. A deputy voting apart doesn't change it.
 - `parties` are ordered by seats, then acronym: not by how many proposals passed.

@@ -435,6 +435,20 @@
       "when": 1796770142931,
       "tag": "0061_contracts_cpv_category",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1796850023487,
+      "tag": "0062_article_links_matched_on",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1796850805564,
+      "tag": "0063_ai_disclosure_and_mandates",
+      "breakpoints": true
     }
   ]
 }

@@ -10,9 +10,29 @@ export interface MatchableParty {
   terms: string[];
 }
 
+/**
+ * Where a name was found: the headline, the summary under it (the excerpt we store), or only
+ * further down the page. Only headline and summary matches are linked to a person or party
+ * page: a name deep in a long page (a roundup of the hour's news) says little about the article.
+ */
+export type MatchedOn = "title" | "excerpt" | "body";
+export const isLinkable = (match: { matchedOn: MatchedOn }) => match.matchedOn !== "body";
+
+/**
+ * An article to match. `content` is everything under the headline (summary and body);
+ * `lead` is the summary, as stored in the excerpt. Without `lead`, all of `content` counts as
+ * the summary (re-matching stored articles, which keep only headline and excerpt).
+ */
+export interface MatchText {
+  title: string;
+  content: string;
+  lead?: string;
+}
+
 export interface PartyMatch {
   partyId: number;
   mentions: number;
+  matchedOn: MatchedOn;
 }
 
 /** A sitting deputy, matched by their parliamentary name ("Francisco César"). */
@@ -28,6 +48,7 @@ export interface MatchableDeputy {
 export interface DeputyMatch {
   deputyId: number;
   mentions: number;
+  matchedOn: MatchedOn;
 }
 
 /**
@@ -87,8 +108,13 @@ const count = (text: string, regex: RegExp) => [...text.matchAll(regex)].length;
 export const countMentions = (text: string, entities: { terms: string[] }[]) =>
   entities.reduce((total, entity) => total + count(text, regexFor(entity)), 0);
 
-const weighted = (article: { title: string; content: string }, regex: RegExp) =>
+const weighted = (article: MatchText, regex: RegExp) =>
   count(article.title, regex) * TITLE_MENTION_WEIGHT + count(article.content, regex);
+
+const placed = (article: MatchText, regex: RegExp): MatchedOn => {
+  if (count(article.title, regex) > 0) return "title";
+  return count(article.lead ?? article.content, regex) > 0 ? "excerpt" : "body";
+};
 
 /**
  * Deputies named in an article, most mentioned first. A common short name counts only
@@ -96,7 +122,7 @@ const weighted = (article: { title: string; content: string }, regex: RegExp) =>
  * their always-counting names.
  */
 export const matchDeputies = (
-  article: { title: string; content: string },
+  article: MatchText,
   deputies: MatchableDeputy[],
   partyMentioned: (partyId: number) => boolean = () => false,
 ): DeputyMatch[] =>
@@ -104,9 +130,8 @@ export const matchDeputies = (
     .map((deputy) => {
       const plain = weighted(article, regexFor(deputy));
       const hasContext = plain > 0 || (deputy.partyId !== null && partyMentioned(deputy.partyId));
-      const mentions =
-        deputy.contextTerms && hasContext ? weighted(article, regexFor({ terms: deputy.contextTerms })) : plain;
-      return { deputyId: deputy.id, mentions };
+      const regex = deputy.contextTerms && hasContext ? regexFor({ terms: deputy.contextTerms }) : regexFor(deputy);
+      return { deputyId: deputy.id, mentions: weighted(article, regex), matchedOn: placed(article, regex) };
     })
     .filter(({ mentions }) => mentions > 0)
     .sort((a, b) => b.mentions - a.mentions || a.deputyId - b.deputyId);
@@ -127,18 +152,27 @@ export interface MatchablePerson<Id> {
  * who are mostly named in full; a few have a short name that needs context.
  */
 export const matchNames = <Id extends string | number>(
-  article: { title: string; content: string },
+  article: MatchText,
   people: MatchablePerson<Id>[],
-): { id: Id; mentions: number }[] =>
+): { id: Id; mentions: number; matchedOn: MatchedOn }[] =>
   people
     .map((person) => {
-      const plain = weighted(article, regexFor(person));
-      if (!person.contextTerms) return { id: person.id, mentions: plain };
+      const full = regexFor(person);
+      const plain = weighted(article, full);
+      if (!person.contextTerms) return { id: person.id, mentions: plain, matchedOn: placed(article, full) };
       const all = `${article.title}\n${article.content}`;
-      if (plain === 0 && !person.context?.test(all)) return { id: person.id, mentions: 0 };
+      if (plain === 0 && !person.context?.test(all)) return { id: person.id, mentions: 0, matchedOn: "body" as MatchedOn };
       const strip = (text: string) => (person.exclude ? text.replace(person.exclude, " ") : text);
-      const mentions = weighted({ title: strip(article.title), content: strip(article.content) }, regexFor({ terms: person.contextTerms }));
-      return { id: person.id, mentions: Math.max(plain, mentions) };
+      const stripped: MatchText = {
+        title: strip(article.title),
+        content: strip(article.content),
+        ...(article.lead === undefined ? {} : { lead: strip(article.lead) }),
+      };
+      const short = regexFor({ terms: person.contextTerms });
+      const mentions = weighted(stripped, short);
+      const [a, b] = [placed(article, full), placed(stripped, short)];
+      const order: MatchedOn[] = ["title", "excerpt", "body"];
+      return { id: person.id, mentions: Math.max(plain, mentions), matchedOn: order[Math.min(order.indexOf(a), order.indexOf(b))]! };
     })
     .filter(({ mentions }) => mentions > 0)
     .sort((a, b) => b.mentions - a.mentions || String(a.id).localeCompare(String(b.id)));
@@ -149,7 +183,7 @@ export const matchNames = <Id extends string | number>(
  * of a deputy in a football story doesn't make it political.
  */
 export const matchArticle = (
-  article: { title: string; content: string },
+  article: MatchText,
   parties: MatchableParty[],
   deputies: MatchableDeputy[] = [],
 ): { parties: PartyMatch[]; deputies: DeputyMatch[] } => {
@@ -161,10 +195,17 @@ export const matchArticle = (
   if (!anyDirect) return { parties: [], deputies: [] };
 
   const total = new Map(direct);
-  for (const { deputyId, mentions } of deputyMatches) {
+  // A party not in the headline or summary is still placed there by a member who is.
+  const viaMember = new Map<number, MatchedOn>();
+  for (const { deputyId, mentions, matchedOn } of deputyMatches) {
     const partyId = partyOf.get(deputyId);
     if (partyId != null && total.has(partyId)) total.set(partyId, total.get(partyId)! + mentions);
+    if (partyId != null && isLinkable({ matchedOn }) && viaMember.get(partyId) !== "title") viaMember.set(partyId, matchedOn);
   }
+  const partyPlace = (party: MatchableParty): MatchedOn => {
+    const own = placed(article, regexFor(party));
+    return own === "body" ? (viaMember.get(party.id) ?? "body") : own;
+  };
 
   const ranked = parties
     .map((party) => ({ party, mentions: total.get(party.id) ?? 0 }))
@@ -177,15 +218,17 @@ export const matchArticle = (
   const top = ranked[0];
   if (!top || top.mentions < MIN_TOP_PARTY_MENTIONS) return { parties: [], deputies: [] };
 
+  // Every party found, most mentioned first: the caller links the first MAX_PARTIES_PER_ARTICLE
+  // of those placed in the headline or summary (see `linkableParties`).
   return {
-    parties: ranked
-      .slice(0, MAX_PARTIES_PER_ARTICLE)
-      .map(({ party, mentions }) => ({ partyId: party.id, mentions })),
+    parties: ranked.map(({ party, mentions }) => ({ partyId: party.id, mentions, matchedOn: partyPlace(party) })),
     deputies: deputyMatches,
   };
 };
 
-export const matchParties = (
-  article: { title: string; content: string },
-  parties: MatchableParty[],
-): PartyMatch[] => matchArticle(article, parties).parties;
+/** The parties an article is linked to: placed in its headline or summary, at most MAX_PARTIES_PER_ARTICLE. */
+export const linkableParties = (matches: PartyMatch[]) => matches.filter(isLinkable).slice(0, MAX_PARTIES_PER_ARTICLE);
+
+/** The parties an article names, wherever (the first MAX_PARTIES_PER_ARTICLE). */
+export const matchParties = (article: MatchText, parties: MatchableParty[]): PartyMatch[] =>
+  matchArticle(article, parties).parties.slice(0, MAX_PARTIES_PER_ARTICLE);

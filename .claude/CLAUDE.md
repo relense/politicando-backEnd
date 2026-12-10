@@ -19,7 +19,7 @@ in `README.md`.
 
 ## Production
 
-- **Deploys:** master is production. It auto-deploys to Render (`politicando-api` plus the crons in `render.yaml`). The pre-deploy step runs `node dist/db/migrate.js`, which migrates and then seeds.
+- **Deploys:** master is production; work reaches it through `develop`, which the owner merges into master. Master auto-deploys to Render (`politicando-api` plus the crons in `render.yaml`). The pre-deploy step runs `node dist/db/migrate.js`, which migrates and then seeds.
 - **Scheduled work:** jobs are Render crons, never GitHub Actions.
 - **Settings:** production env vars live in the Render dashboard.
   - `LOGIN_REQUIRED` decides whether readers need an account to take part (empty = anonymous allowed).
@@ -49,8 +49,8 @@ in `README.md`.
 
 ## Git
 
-- **When:** commit, push and open PRs only when the owner asks. They prefer one branch and one PR per piece of work.
-- **Branches:** branch from an up-to-date master. Never commit to master directly.
+- **When:** commit, push and open PRs only when the owner asks.
+- **Branches and PRs:** branch from an up-to-date `develop`, and open PRs against `develop`, never master. One PR when the work is done: if there are several open PRs, fold them into a single one (merge their branches into one, close the others). Never commit to `develop` or master directly.
 - **Never:** force-push, rewrite history, or run destructive git commands.
 - **Commit messages** end with:
   ```

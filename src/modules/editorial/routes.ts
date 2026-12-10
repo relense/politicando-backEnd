@@ -33,6 +33,12 @@ const summarySchema = z.object({
   tags: z.array(z.string()),
   featured: z.boolean(),
   readingMinutes: z.number().describe("Words ÷ 200, rounded up; at least 1"),
+  aiGenerated: z.boolean().describe("Written by an AI model: label it as such (EU AI Act, art. 50(4))"),
+  humanReviewed: z.boolean().describe("A person checked it and holds editorial responsibility; false: published without review"),
+  reviewedAt: z.string().nullable(),
+  sources: z
+    .array(z.object({ outlet: z.string(), title: z.string(), url: z.string() }))
+    .describe("The outlet reports it relies on, with links to the originals; [] when none were given"),
   importa: z.number().describe('Readers who marked it "Importa"'),
   upvotes: z.number().describe("Deprecated: the same as importa, until the site moves to it"),
   downvotes: z.number().describe("Deprecated: always 0"),
@@ -81,7 +87,8 @@ export const readingMinutes = (markdown: string) => {
 const present = (r: Row) => ({
   id: r.id, slug: r.slug, kind: r.kind, title: r.title, subtitle: r.subtitle, authorName: r.authorName,
   coverImageUrl: r.coverImageUrl, media: r.mediaUrl ? parseMedia(r.mediaUrl) : null, tags: r.tags, featured: r.featured,
-  readingMinutes: readingMinutes(r.body), importa: r.importa, upvotes: r.importa, downvotes: 0, publishedAt: r.publishedAt?.toISOString() ?? null,
+  readingMinutes: readingMinutes(r.body), aiGenerated: r.aiGenerated, humanReviewed: r.humanReviewed,
+  reviewedAt: r.reviewedAt?.toISOString() ?? null, sources: r.sources, importa: r.importa, upvotes: r.importa, downvotes: 0, publishedAt: r.publishedAt?.toISOString() ?? null,
 });
 const presentAdmin = (r: Row) => ({
   ...present(r), body: r.body, status: r.status, authorId: r.authorId, mediaUrl: r.mediaUrl, updatedAt: r.updatedAt.toISOString(),

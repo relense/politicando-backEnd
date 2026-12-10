@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildInitiativeIndex, matchInitiatives, termsOf } from "../src/matching/matchInitiatives.js";
-import { matchArticle, matchDeputies } from "../src/matching/matchParties.js";
+import { linkableParties, matchArticle, matchDeputies } from "../src/matching/matchParties.js";
 import { Readable } from "node:stream";
 import { deputyVote, groupOn, wasSitting } from "../src/parliament/deputyVotes.js";
 import { findFolderLink, findJsonLink, streamJsonArray } from "../src/parliament/openData.js";
@@ -235,8 +235,9 @@ describe("deputy matching", () => {
 
   it("counts a deputy for their party and links them", () => {
     const result = matchArticle({ title: "Francisco César quer mudança", content: "Disse o líder do PS." }, parties, deputies);
-    expect(result.parties).toEqual([{ partyId: 1, mentions: 3 }]);
-    expect(result.deputies).toEqual([{ deputyId: 7341, mentions: 2 }]);
+    // Without a separate summary, everything under the headline counts as one.
+    expect(result.parties).toEqual([{ partyId: 1, mentions: 3, matchedOn: "excerpt" }]);
+    expect(result.deputies).toEqual([{ deputyId: 7341, mentions: 2, matchedOn: "title" }]);
   });
 
   it("needs a direct party mention, so a namesake alone isn't political", () => {
@@ -248,8 +249,23 @@ describe("deputy matching", () => {
 
   it("matches whole names only", () => {
     expect(matchDeputies({ title: "", content: "Francisco Césares e Francisco César." }, deputies)).toEqual([
-      { deputyId: 7341, mentions: 1 },
+      { deputyId: 7341, mentions: 1, matchedOn: "excerpt" },
     ]);
+  });
+
+  it("places each name: headline, summary, or only further down the page", () => {
+    const text = (title: string, lead: string, body: string) => ({ title, lead, content: `${lead}\n${body}` });
+    const on = (title: string, lead: string, body: string) => matchDeputies(text(title, lead, body), deputies)[0]?.matchedOn;
+    expect(on("Francisco César quer mudança", "", "")).toBe("title");
+    expect(on("Mudança no PS", "Francisco César falou.", "")).toBe("excerpt");
+    expect(on("Mudança no PS", "O líder falou.", "Mais tarde, Francisco César respondeu.")).toBe("body");
+  });
+
+  it("links a party only where it, or a member linked, is in the headline or summary", () => {
+    const text = { title: "Governo aprova orçamento", lead: "O PSD aplaudiu.", content: "O PSD aplaudiu.\nO PS e o PS votaram contra. O PS insiste." };
+    const { parties: found } = matchArticle(text, parties, deputies);
+    expect(found.map((p) => [p.partyId, p.matchedOn])).toEqual([[1, "body"], [2, "excerpt"]]);
+    expect(linkableParties(found).map((p) => p.partyId)).toEqual([2]);
   });
 });
 
@@ -263,7 +279,7 @@ describe("short names", () => {
 
   it("counts a common surname when the article names the party", () => {
     const result = matchArticle({ title: "Ventura pede maturidade", content: "O líder do Chega falou." }, parties, [ventura]);
-    expect(result.deputies).toEqual([{ deputyId: 6535, mentions: 2 }]);
+    expect(result.deputies).toEqual([{ deputyId: 6535, mentions: 2, matchedOn: "title" }]);
   });
 
   it("ignores a common surname without that context", () => {
@@ -272,13 +288,13 @@ describe("short names", () => {
 
   it("counts the full name once, not also as the surname", () => {
     expect(matchDeputies({ title: "", content: "André Ventura e o Chega." }, [ventura], () => true)).toEqual([
-      { deputyId: 6535, mentions: 1 },
+      { deputyId: 6535, mentions: 1, matchedOn: "excerpt" },
     ]);
   });
 
   it("counts a distinctive short name on its own", () => {
     expect(matchDeputies({ title: "Aguiar-Branco avisa deputados", content: "" }, [branco])).toEqual([
-      { deputyId: 2061, mentions: 2 },
+      { deputyId: 2061, mentions: 2, matchedOn: "title" },
     ]);
   });
 });

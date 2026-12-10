@@ -51,6 +51,18 @@ export const deputyVote = (
   return { position: whole[0]!.position, basis: "group" };
 };
 
+/**
+ * How the deputy's group as a whole voted (its unqualified entry, "PS" rather than "3-PS"),
+ * or null when the record doesn't give one clear position for it.
+ */
+export const groupPosition = (
+  vote: Pick<VoteRecord, Position>,
+  deputy: { party: string },
+): Position | null => {
+  const whole = POSITIONS.filter((position) => vote[position].some((v) => v.party === deputy.party && v.count === null));
+  return whole.length === 1 ? whole[0]! : null;
+};
+
 /** Whether a date falls in one of the deputy's sitting periods. */
 export const wasSitting = (periods: { from: string; to: string | null }[], date: string) =>
   periods.some((p) => p.from <= date && (p.to === null || date < p.to));

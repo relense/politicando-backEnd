@@ -67,7 +67,7 @@ describe("Passa ou chumba?", () => {
     await initiative(4, { status: "approved", phase: "Votação final global" });
     await plenary("soon", 2, [2, 4]);
     await plenary("later", 10, [3]);
-    expect((await call("GET", "/predictions/open")).json().items).toEqual([]);
+    expect((await call("GET", "/predictions/open")).json()).toEqual({ minForPercent: 5, items: [] });
 
     // Known two weeks ahead: 2 opens now (session in 2 days), 3 is upcoming (session in 10 days, opens in 3).
     expect(await openVoteRounds(db)).toEqual({ scheduled: 2, opened: 1, moved: 0, unpinned: 0 });

@@ -5,7 +5,8 @@ import { STAGE_GROUP, STAGE_GROUP_SQL, STAGE_GROUPS, TOPICS, plainStatus, plainT
 import type { Db } from "../../db/client.js";
 import { articles, deputies, initiatives, parties } from "../../db/schema.js";
 import { ApiError, notFound } from "../../errors.js";
-import { deputyVote, groupOn, wasSitting } from "../../parliament/deputyVotes.js";
+import { ASOF_DESCRIPTION, parliamentAsOf } from "../../parliament/asOf.js";
+import { deputyVote, groupOn, groupPosition, wasSitting } from "../../parliament/deputyVotes.js";
 import { partySlugForGroup } from "../../parliament/groups.js";
 import { PRESIDENTS } from "../../presidency/presidents.js";
 import { SEAT_MAP_HEIGHT, SEAT_MAP_LEGISLATURE, SEAT_MAP_SOURCE, SEATS } from "../../parliament/seatMap.js";
@@ -388,6 +389,7 @@ export const parliamentRoutes =
           params: idParams,
           response: {
             200: deputySummarySchema.extend({
+              asOf: z.string().nullable().describe(ASOF_DESCRIPTION),
               fullName: z.string(),
               partyInfo: partySchema.nullable(),
               situation: z.string(),
@@ -468,6 +470,7 @@ export const parliamentRoutes =
         const { partyAcronym, partyName, ...deputy } = row;
         return {
           ...deputy,
+          asOf: await parliamentAsOf(db),
           photoUrl: photoUrl(deputy.id),
           partyInfo:
             deputy.party && partyAcronym && partyName
@@ -494,10 +497,18 @@ export const parliamentRoutes =
           }),
           response: {
             200: z.object({
+              asOf: z.string().nullable().describe(ASOF_DESCRIPTION),
               summary: z.object({
                 favor: z.number(), against: z.number(), abstention: z.number(),
                 absent: z.number(), unknown: z.number(),
                 brokeRanks: z.number().describe("Votes where they were named voting apart from their group"),
+                votesRecorded: z
+                  .number()
+                  .describe("Votes with an individual record (source \"individual\"). The parliament names a deputy only when they vote apart from their group"),
+                votesInferred: z.number().describe("Votes whose position is their group's (source \"caucus\"): no individual record"),
+                againstCaucus: z
+                  .number()
+                  .describe("Of votesRecorded, those where their position differs from their group's (for, against or abstention). Never counts inferred votes"),
               }),
               items: z.array(
                 z.object({
@@ -507,6 +518,11 @@ export const parliamentRoutes =
                   vote: z.object({ id: z.string(), date: z.string(), phase: z.string(), result: z.string() }),
                   position: positionSchema.nullable(),
                   basis: z.enum(["named", "group", "unanimous", "absent", "unknown"]),
+                  source: z
+                    .enum(["individual", "caucus"])
+                    .nullable()
+                    .describe('"individual": the record names them; "caucus": taken from their group\'s position; null when unknown or absent'),
+                  groupPosition: positionSchema.nullable().describe("How their group voted, when the record gives one clear position"),
                 }),
               ),
               nextCursor: z.string().nullable(),
@@ -544,20 +560,31 @@ export const parliamentRoutes =
           .flatMap(({ votes, legislature: _legislature, ...initiative }) =>
             votes
               .filter((vote) => wasSitting(deputy.periods, vote.date))
-              .map((vote) => ({
-                initiative,
-                vote: { id: vote.id, date: vote.date, phase: vote.phase, result: vote.result },
-                ...deputyVote(vote, whoOn(vote.date)),
-              })),
+              .map((vote) => {
+                const who = whoOn(vote.date);
+                const found = deputyVote(vote, who);
+                const source = found.basis === "named" ? "individual" : found.basis === "group" || found.basis === "unanimous" ? "caucus" : null;
+                const groupSaid = found.basis === "unanimous" ? "favor" : groupPosition(vote, who);
+                return {
+                  initiative,
+                  vote: { id: vote.id, date: vote.date, phase: vote.phase, result: vote.result },
+                  ...found,
+                  source: source as "individual" | "caucus" | null,
+                  groupPosition: groupSaid,
+                };
+              }),
           )
           // A total order (the same vote can be recorded under several initiatives), so pages never repeat.
           .sort((a, b) => b.vote.date.localeCompare(a.vote.date) || String(b.vote.id).localeCompare(String(a.vote.id), "en", { numeric: true }) || b.initiative.id - a.initiative.id);
 
-        const summary = { favor: 0, against: 0, abstention: 0, absent: 0, unknown: 0, brokeRanks: 0 };
+        const summary = { favor: 0, against: 0, abstention: 0, absent: 0, unknown: 0, brokeRanks: 0, votesRecorded: 0, votesInferred: 0, againstCaucus: 0 };
         for (const item of all) {
           if (item.position) summary[item.position]++;
           else summary[item.basis === "absent" ? "absent" : "unknown"]++;
           if (item.basis === "named") summary.brokeRanks++;
+          if (item.source === "individual") summary.votesRecorded++;
+          if (item.source === "caucus") summary.votesInferred++;
+          if (item.source === "individual" && item.groupPosition !== null && item.position !== item.groupPosition) summary.againstCaucus++;
         }
 
         let start = 0;
@@ -571,6 +598,7 @@ export const parliamentRoutes =
         const page = all.slice(start, start + limit);
         const last = page.at(-1);
         return {
+          asOf: await parliamentAsOf(db),
           summary,
           items: page,
           nextCursor:

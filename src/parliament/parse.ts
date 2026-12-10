@@ -35,6 +35,8 @@ export interface ParsedDeputy {
   situation: string;
   active: boolean;
   sittingPeriods: { from: string; to: string | null }[];
+  /** Every situation listed this legislature (sitting, suspended, resigned…), oldest first. */
+  situationHistory: { situation: string; from: string; to: string | null }[];
   /** Every group they sat for this legislature, oldest first. */
   groupPeriods: { group: string; from: string; to: string | null }[];
   parliamentRole: string | null;
@@ -125,6 +127,13 @@ export const parseDeputies = (base: unknown, biographies: unknown): ParsedDeputy
           return from ? [{ from, to: isoDate(s.sioDtFim) }] : [];
         })
         .sort((a, b) => a.from.localeCompare(b.from)),
+      situationHistory: situations
+        .flatMap((s) => {
+          const situation = str(s.sioDes);
+          const from = isoDate(s.sioDtInicio);
+          return situation && from ? [{ situation, from, to: isoDate(s.sioDtFim) }] : [];
+        })
+        .sort((a, b) => a.from.localeCompare(b.from) || (a.to ?? "9999").localeCompare(b.to ?? "9999")),
       groupPeriods: asArray(entry.DepGP)
         .flatMap((g) => {
           const sigla = str(g.gpSigla);
@@ -180,6 +189,7 @@ export const parseDeputies = (base: unknown, biographies: unknown): ParsedDeputy
       byId.set(id, {
         ...kept,
         sittingPeriods: mergeGroups(kept.sittingPeriods, other.sittingPeriods),
+        situationHistory: mergeGroups(kept.situationHistory, other.situationHistory),
         groupPeriods: mergeGroups(kept.groupPeriods, other.groupPeriods),
       });
     }

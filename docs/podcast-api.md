@@ -14,10 +14,17 @@ a new one shows here within the hour after it goes live on Spotify (episodes com
   "durationSeconds": 409,
   "episodeNumber": null,
   "imageUrl": "https://i.scdn.co/image/ab6765630000ba8a6eb383b7fa7b539fde8ab893",
-  "spotifyUrl": "https://open.spotify.com/episode/3SdtZYRNI9rFCjBRxnnkFJ"
+  "spotifyUrl": "https://open.spotify.com/episode/3SdtZYRNI9rFCjBRxnnkFJ",
+  "aiGenerated": true,       // new: the script is written by an AI model
+  "syntheticVoice": true,    // new: the narration is a synthetic voice
+  "humanReviewed": false     // new: no review step for now
 }
 ```
 
+- **AI disclosure (new):** every episode, here and in `GET /api/v2/podcast`, carries
+  `aiGenerated`, `syntheticVoice` and `humanReviewed`. Show a label next to the play bar and on
+  the episode list, e.g. "Guião gerado por IA, voz sintética". They're the same for every episode
+  (set in `src/modules/podcast/routes.ts`, `EPISODE_PRODUCTION`).
 - 404 (`not_found`) until the first episode is read.
 - The source is Spotify's show page, not an RSS feed (we don't have the show's feed), so
   `spotifyUrl` is always the exact episode, and `episodeNumber` is `null`: Spotify doesn't

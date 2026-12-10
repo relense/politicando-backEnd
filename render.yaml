@@ -67,6 +67,9 @@ services:
       # This API's public address, e.g. https://api.politicando.pt
       - key: PUBLIC_API_URL
         sync: false
+      # "Passa ou chumba": fewest picks before the website shows percentages. Empty: 5.
+      - key: PREDICTION_SPLIT_MIN
+        sync: false
 
   # Every 15 minutes from 06:00 to 22:50 UTC, so news shows soon after it's out. Each run only opens
   # pages it hasn't seen; the first one in the morning picks up the night's news from the feeds.

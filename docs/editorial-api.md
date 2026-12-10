@@ -31,6 +31,12 @@ read with `sort=popular` (see [Most read](#most-read)).
       "tags": ["orçamento"],
       "featured": true,
       "readingMinutes": 4,
+      "aiGenerated": true,                 // new: written by an AI model
+      "humanReviewed": false,              // new: published without a person's review
+      "reviewedAt": null,
+      "sources": [                         // new: the outlet reports it relies on; [] when none
+        { "outlet": "publico.pt", "title": "PS aprova o Orçamento", "url": "https://www.publico.pt/…" }
+      ],
       "publishedAt": "2026-11-15T12:00:00.000Z",
       "commentCount": 3,
       "views": 128,
@@ -51,6 +57,14 @@ read with `sort=popular` (see [Most read](#most-read)).
 - `readingMinutes`: words in the body ÷ 200, rounded up, at least 1. Show "N min de leitura".
   For podcasts and videos it reflects the text only; prefer the media's own length there.
 - `opinion`: label it clearly as opinion ("Opinião"), with the author.
+- **AI disclosure (new):** `aiGenerated: true` means a model wrote it (the daily article and
+  every post that comes through the publish API or the repo, unless its front matter says
+  `ai_generated: false`). Label it on the card and the post, e.g. "Gerado por IA" plus "sem
+  revisão humana" while `humanReviewed` is false (there's no review step for now). Posts written
+  in the admin are `aiGenerated: false`.
+- **`sources` (new):** the news reports the post relies on, as the publisher sends them, or else
+  the links in the body to outlets we follow. Show them as a "Fontes" list at the end, each
+  linking the original report.
 - `commentCount`: visible comments on the post.
 - `importa`: readers who marked the post "Importa" (see [Importa](#importa)). `upvotes`
   (the same number) and `downvotes` (always 0) are still sent for the old buttons; they go away

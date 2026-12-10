@@ -21,8 +21,8 @@ describe("thresholds", () => {
 
   it("accepts a top party with two mentions and a second party with one", () => {
     expect(match("O PS e o PS falaram com o PSD.")).toEqual([
-      { partyId: idOf("ps"), mentions: 2 },
-      { partyId: idOf("psd"), mentions: 1 },
+      { partyId: idOf("ps"), mentions: 2, matchedOn: "excerpt" },
+      { partyId: idOf("psd"), mentions: 1, matchedOn: "excerpt" },
     ]);
   });
 
@@ -38,8 +38,8 @@ describe("thresholds", () => {
   });
 
   it("gives a headline mention double weight, so it alone qualifies", () => {
-    expect(match("", "PS em debate")).toEqual([{ partyId: idOf("ps"), mentions: 2 }]);
-    expect(match("O PS reagiu.", "PS em debate")).toEqual([{ partyId: idOf("ps"), mentions: 3 }]);
+    expect(match("", "PS em debate")).toEqual([{ partyId: idOf("ps"), mentions: 2, matchedOn: "title" }]);
+    expect(match("O PS reagiu.", "PS em debate")).toEqual([{ partyId: idOf("ps"), mentions: 3, matchedOn: "title" }]);
   });
 });
 
