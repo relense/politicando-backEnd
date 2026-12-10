@@ -35,8 +35,10 @@ with ties in name order.
     "deputyId": null,                  // set: link to /deputados/:id
     "governmentMemberId": "6d6019…",   // set: link to the Government member page
     "photoUrl": "https://…",           // null when we have no photo (BE, JPP leaders)
-    "since": null,                     // new: when they took the post (YYYY-MM-DD); null when not checked, never guessed
-    "asOf": "2026-11-15"               // when the curated list was last checked
+    "since": "2022-05-28",             // new: when they were elected to the post; null when no source says (never guessed)
+    "sinceSource": "https://rr.pt/…",  // new: the news report that gives `since`
+    "coLeaders": [],                   // new: who shares the post (Livre: Jorge Pinto), same fields as the leader
+    "asOf": "2026-12-10"               // when the curated list was last checked
   },
   "asOf": "2026-12-09T07:04:11.000Z"   // new: seats and votes as of the last parliament sync
 }]
@@ -55,6 +57,12 @@ with ties in name order.
 - `leader` is curated by hand (no open source says who leads each party), for the ten
   parties with seats. A leader can be outside parliament: Montenegro and Nuno Melo link to
   their Government pages; the BE and JPP leaders have no page of ours, so show the name only.
+- **`since` (new):** show "Presidente do PSD desde maio de 2022", linking `sinceSource` (the
+  report of the vote). Every date comes with its source; null (hide it) for Isabel Mendes Lopes
+  and Élvio Sousa, where no source gave the day.
+- **`coLeaders` (new):** Livre is led by two spokespeople, Isabel Mendes Lopes (`leader`) and
+  Jorge Pinto (`coLeaders[0]`). Show both, side by side, with the same title. `[]` for every
+  other party. (Rui Tavares stopped being spokesperson in July 2026; the list now says so.)
 
 ## `GET /parties/:slug/votes`
 

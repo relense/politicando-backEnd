@@ -71,8 +71,10 @@ describe("parties", () => {
         deputyId: null,
         governmentMemberId: "6d6019aee9774dde80cc8342401a7065",
         photoUrl: null,
-        since: null,
-        asOf: "2026-11-15",
+        since: "2022-05-28",
+        sinceSource: "https://rr.pt/noticia/politica/2022/05/28/luis-montenegro-e-o-novo-lider-do-psd/286237/",
+        coLeaders: [],
+        asOf: "2026-12-10",
       },
       asOf: null,
     });

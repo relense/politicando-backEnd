@@ -54,7 +54,20 @@ const partySchema = z.object({
       deputyId: z.number().nullable().describe("Link to /deputados/:id when set"),
       governmentMemberId: z.string().nullable().describe("Link to the Government member page when set"),
       photoUrl: z.string().nullable(),
-      since: z.string().nullable().describe("When they took the post, from a source; null when not checked (never guessed)"),
+      since: z.string().nullable().describe('When they were elected to the post (YYYY-MM-DD), from sinceSource; null when no source says (never guessed). "Desde 2022"'),
+      sinceSource: z.string().nullable().describe("The news report that gives `since`: link it"),
+      coLeaders: z
+        .array(
+          z.object({
+            name: z.string(),
+            deputyId: z.number().nullable(),
+            governmentMemberId: z.string().nullable(),
+            photoUrl: z.string().nullable(),
+            since: z.string().nullable(),
+            sinceSource: z.string().nullable(),
+          }),
+        )
+        .describe("Who shares the post (Livre has two spokespeople, same title); [] for one leader"),
       asOf: z.string().describe("When our curated list was last checked"),
     })
     .nullable()
@@ -162,14 +175,12 @@ export const partyRoutes =
             : []
           ).map((m) => [m.id, m.photoUrl]),
         );
+        const photoOf = (l: { deputyId: number | null; governmentMemberId: string | null }) =>
+          l.deputyId !== null ? photoUrl(l.deputyId) : l.governmentMemberId ? (memberPhotos.get(l.governmentMemberId) ?? null) : null;
         const leaders = new Map(
-          PARTY_LEADERS_LIST.map(({ party, ...l }) => [
+          PARTY_LEADERS_LIST.map(({ party, coLeaders = [], ...l }) => [
             party,
-            {
-              ...l,
-              photoUrl: l.deputyId !== null ? photoUrl(l.deputyId) : l.governmentMemberId ? (memberPhotos.get(l.governmentMemberId) ?? null) : null,
-              asOf: LEADERS_AS_OF,
-            },
+            { ...l, photoUrl: photoOf(l), coLeaders: coLeaders.map((c) => ({ ...c, photoUrl: photoOf(c) })), asOf: LEADERS_AS_OF },
           ]),
         );
 

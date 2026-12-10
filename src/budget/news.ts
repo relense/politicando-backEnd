@@ -131,10 +131,13 @@ const comparable = (value: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** Shorter than this, a few words could be found in the article by chance: not a quote. */
+const MIN_QUOTE = 15;
+
 /** Whether `quote` is in `text` word for word (quotation marks around it, if any, aside). */
 export const isVerbatim = (quote: string, text: string) => {
   const q = comparable(quote).replace(/^["']+|["']+$/g, "").replace(/[.…]+$/, "").trim();
-  return q.length > 0 && comparable(text).includes(q);
+  return q.length >= MIN_QUOTE && comparable(text).includes(q);
 };
 
 /** Checks a model's answer's shape; statements only come with "about". Quotes are checked in linkBudgetNews. */

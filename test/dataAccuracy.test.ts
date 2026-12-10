@@ -105,6 +105,8 @@ describe("exact quotes", () => {
     expect(isVerbatim("O plano é muito urgente para os estudantes", text)).toBe(false);
     expect(isVerbatim("Considera o plano urgente.", text)).toBe(false);
     expect(isVerbatim("\"\"", text)).toBe(false);
+    // A few words could be anywhere: too short to count as a quote.
+    expect(isVerbatim("E saiu.", text)).toBe(false);
   });
 });
 
@@ -122,5 +124,18 @@ describe("blog post disclosure", () => {
   it("finds the outlet reports linked in the body, once each", () => {
     const body = "Segundo o [Público](https://www.publico.pt/2026/12/01/a), e a [Wikipédia](https://pt.wikipedia.org/x). ![img](https://expresso.pt/i.png) [Público](https://www.publico.pt/2026/12/01/a)";
     expect(outletLinks(body)).toEqual([{ outlet: "publico.pt", title: "Público", url: "https://www.publico.pt/2026/12/01/a" }]);
+  });
+});
+
+describe("party leaders", () => {
+  it("dates each leader only with a source, and lists Livre's two spokespeople", async () => {
+    const { PARTY_LEADERS_LIST } = await import("../src/parties/leaders.js");
+    for (const l of PARTY_LEADERS_LIST.flatMap((p) => [p, ...(p.coLeaders ?? [])])) {
+      expect(l.since === null).toBe(l.sinceSource === null);
+      if (l.since) expect(l.since).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      if (l.sinceSource) expect(l.sinceSource).toMatch(/^https:\/\//);
+    }
+    const livre = PARTY_LEADERS_LIST.find((p) => p.party === "livre")!;
+    expect([livre.name, ...livre.coLeaders!.map((c) => c.name)]).toEqual(["Isabel Mendes Lopes", "Jorge Pinto"]);
   });
 });
