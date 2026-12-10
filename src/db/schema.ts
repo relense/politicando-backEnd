@@ -205,6 +205,8 @@ export const articleParties = pgTable(
       .notNull()
       .references(() => parties.id, { onDelete: "restrict" }),
     mentionCount: integer("mention_count").notNull(),
+    /** Where the name was found ("title" or "excerpt"); null for links made by hand or before December 2026. */
+    matchedOn: text("matched_on").$type<"title" | "excerpt">(),
   },
   (table) => [
     primaryKey({ columns: [table.articleId, table.partyId] }),
@@ -299,6 +301,11 @@ export const deputies = pgTable(
     active: boolean().notNull(),
     /** When they sat this legislature; `to` is null while still sitting. */
     sittingPeriods: jsonb("sitting_periods").$type<{ from: string; to: string | null }[]>().notNull().default([]),
+    /**
+     * Every situation the parliament lists for them this legislature, oldest first, as it words
+     * it ("Efetivo", "Efetivo Temporário", "Suspenso(Eleito)", "Renunciou", "Cessou", "Suplente").
+     */
+    situationHistory: jsonb("situation_history").$type<{ situation: string; from: string; to: string | null }[]>().notNull().default([]),
     /**
      * Their parliamentary group over time ("PS" from…, then "CH" from…), oldest first; `to` is
      * null for the current one. Votes are matched against the group they sat for that day.
@@ -489,6 +496,8 @@ export const articleDeputies = pgTable(
       .notNull()
       .references(() => deputies.id, { onDelete: "cascade" }),
     mentionCount: integer("mention_count").notNull(),
+    /** Where the name was found ("title" or "excerpt"); null for links made by hand or before December 2026. */
+    matchedOn: text("matched_on").$type<"title" | "excerpt">(),
     /** "auto" from the scanner, "manual" when someone linked it by hand. Rescans keep manual links. */
     linkedBy: text("linked_by").$type<"auto" | "manual">().notNull().default("auto"),
   },
@@ -592,6 +601,8 @@ export const articleGovernmentMembers = pgTable(
       .notNull()
       .references(() => governmentMembers.id, { onDelete: "cascade" }),
     mentionCount: integer("mention_count").notNull(),
+    /** Where the name was found ("title" or "excerpt"); null for links made by hand or before December 2026. */
+    matchedOn: text("matched_on").$type<"title" | "excerpt">(),
     linkedBy: text("linked_by").$type<"auto" | "manual">().notNull().default("auto"),
   },
   (table) => [
@@ -625,6 +636,8 @@ export const articlePresidents = pgTable(
       .notNull()
       .references(() => presidents.id, { onDelete: "cascade" }),
     mentionCount: integer("mention_count").notNull(),
+    /** Where the name was found ("title" or "excerpt"); null for links made by hand or before December 2026. */
+    matchedOn: text("matched_on").$type<"title" | "excerpt">(),
     linkedBy: text("linked_by").$type<"auto" | "manual">().notNull().default("auto"),
   },
   (table) => [
@@ -713,6 +726,8 @@ export const articleLocalOfficials = pgTable(
       .notNull()
       .references(() => localOfficials.id, { onDelete: "cascade" }),
     mentionCount: integer("mention_count").notNull(),
+    /** Where the name was found ("title" or "excerpt"); null for links made by hand or before December 2026. */
+    matchedOn: text("matched_on").$type<"title" | "excerpt">(),
     linkedBy: text("linked_by").$type<"auto" | "manual">().notNull().default("auto"),
   },
   (table) => [
@@ -1291,6 +1306,16 @@ export const editorialPosts = pgTable(
     featured: boolean().notNull().default(false),
     /** Readers' "Importa" marks, kept in step with editorial_votes. */
     importa: integer().notNull().default(0),
+    /**
+     * Written by an AI model (EU AI Act, art. 50(4): disclosed to readers). Posts that arrive by the
+     * publish API or the repo import are, unless their front matter says `ai_generated: false`.
+     */
+    aiGenerated: boolean("ai_generated").notNull().default(false),
+    /** Checked by a person, who takes editorial responsibility, before publication; with reviewedAt. */
+    humanReviewed: boolean("human_reviewed").notNull().default(false),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    /** The outlet reports it relies on, as the publisher sends them (or the outlet links in its body). */
+    sources: jsonb().$type<{ outlet: string; title: string; url: string }[]>().notNull().default([]),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

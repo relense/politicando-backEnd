@@ -163,9 +163,22 @@ describe("matchDeputy", () => {
   });
 });
 
+describe("ministers' standalone short names", () => {
+  const sarmento = { id: "fin", terms: ["Joaquim Miranda Sarmento", ...GOVERNMENT_ALIASES["Joaquim Miranda Sarmento"]!.standalone!] };
+  it("count \"Miranda Sarmento\" in a headline with no other context, but not a lone surname", () => {
+    expect(matchNames({ title: "Miranda Sarmento espera défice até 0,7%", content: "" }, [sarmento])).toEqual([{ id: "fin", mentions: 2, matchedOn: "title" }]);
+    expect(matchNames({ title: "Sarmento fala aos jornalistas", content: "" }, [sarmento])).toEqual([]);
+  });
+  it("never uses a name that is also a place or another public figure", () => {
+    const all = Object.values(GOVERNMENT_ALIASES).flatMap((a) => a.standalone ?? []);
+    for (const risky of ["Castelo Branco", "Espírito Santo", "Marques Mendes"]) expect(all).not.toContain(risky);
+    for (const name of all) expect(name.split(" ").length).toBeGreaterThanOrEqual(2);
+  });
+});
+
 describe("matching the Prime Minister's short name", () => {
   const alias = GOVERNMENT_ALIASES["Luís Montenegro"]!;
-  const pm = { id: "pm", terms: ["Luís Montenegro"], contextTerms: ["Luís Montenegro", ...alias.withContext], context: alias.context, exclude: alias.exclude };
+  const pm = { id: "pm", terms: ["Luís Montenegro"], contextTerms: ["Luís Montenegro", ...alias.withContext!], context: alias.context, exclude: alias.exclude };
   const mentions = (title: string, content = "") => matchNames({ title, content }, [pm])[0]?.mentions ?? 0;
 
   it("counts \"Montenegro\" in political context", () => {
@@ -271,7 +284,7 @@ describe("GET /government/members/:id", () => {
     expect(body).toMatchObject({ name: "Luís Montenegro", inOffice: true, bio: ["Nasceu no Porto."], deputy: null });
     expect(body.positions).toEqual([expect.objectContaining({ title: "Primeiro-Ministro", endDate: null })]);
     expect(body.articles.map((a: { id: number }) => a.id)).toEqual([article.id]);
-    expect(body.articles[0].government).toEqual([{ id: hex(100), name: "Luís Montenegro" }]);
+    expect(body.articles[0].government).toEqual([{ id: hex(100), name: "Luís Montenegro", matchedOn: "title" }]);
 
     const filtered = await get(`/articles?governmentMember=${hex(100)}`);
     expect(filtered.body.items.map((a: { id: number }) => a.id)).toEqual([article.id]);

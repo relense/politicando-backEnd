@@ -57,6 +57,8 @@ const apiSchema = baseSchema.extend({
   MAIL_FROM: z.string().default("Politicando <info@politicando.pt>"),
   /** Signs newsletter links. Long and random; changing it breaks every link already sent. */
   NEWSLETTER_SECRET: z.string().min(32).optional(),
+  /** "Passa ou chumba": fewest picks before the website shows the crowd's percentages (sent as minForPercent). */
+  PREDICTION_SPLIT_MIN: z.coerce.number().int().min(0).default(5),
   /** The website (where newsletter links land) and this API's public address (used in those links). */
   SITE_URL: z.url().default("http://localhost:3000"),
   PUBLIC_API_URL: z.url().default("http://localhost:4000"),

@@ -253,6 +253,12 @@ describe("the Budget API", () => {
     // Livre authored 2C-1, so only its vote on 10C counts.
     expect(of("livre")).toMatchObject({ proposals: 3, votesOnOthers: { favor: 1, against: 0, abstention: 0, absent: 0 } });
     expect(summary.topics[0]).toEqual({ topic: "Saúde", proposals: 5 });
+    // Each proposal counted once, however many authors or topics it has.
+    expect(summary).toMatchObject({ jointProposals: expect.any(Number), proposalsWithTopic: expect.any(Number), multiTopicProposals: expect.any(Number) });
+    expect(summary.proposalsWithTopic).toBeLessThanOrEqual(summary.proposals);
+    for (const p of summary.parties) expect(p.alone + p.joint).toBe(p.proposals);
+    // No final vote yet: nothing is "awaiting publication".
+    expect(summary).toMatchObject({ finalVoteIn: false, awaitingPublication: 0 });
 
     const day = (await get("/budget/2027/summary?votedFrom=2026-11-18&votedTo=2026-11-18")).json();
     expect(day).toMatchObject({ proposals: 2, votes: 2, lastVotedOn: "2026-11-18" });

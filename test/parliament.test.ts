@@ -138,7 +138,7 @@ describe("GET /deputies/:id", () => {
     });
     expect(body.initiatives.latest.map((i: { id: number }) => i.id)).toEqual([1, 3]);
     expect(body.articles.map((a: { id: number }) => a.id)).toEqual([article.id]);
-    expect(body.articles[0].deputies).toEqual([{ id: 7341, name: "Francisco César", party: "ps" }]);
+    expect(body.articles[0].deputies).toEqual([{ id: 7341, name: "Francisco César", party: "ps", matchedOn: null }]);
   });
 
   it("returns 404 for an unknown deputy and 400 for a bad id", async () => {
@@ -158,7 +158,12 @@ describe("GET /deputies/:id/votes", () => {
       ["v3", null, "unknown"],
       ["v1", null, "unknown"],
     ]);
-    expect(body.summary).toEqual({ favor: 1, against: 0, abstention: 0, absent: 0, unknown: 3, brokeRanks: 0 });
+    expect(body.summary).toEqual({
+      favor: 1, against: 0, abstention: 0, absent: 0, unknown: 3, brokeRanks: 0, votesRecorded: 0, votesInferred: 1, againstCaucus: 0,
+    });
+    expect(body.items[1]).toMatchObject({ source: "caucus", groupPosition: "favor" });
+    expect(body.items[0]).toMatchObject({ source: null });
+    expect(body.asOf).toEqual(expect.any(String));
   });
 
   it("skips votes from before a deputy sat, and pages", async () => {
@@ -193,7 +198,11 @@ describe("GET /deputies/:id/votes", () => {
       ["v3", "favor", "group"], // PCP voted for as a whole.
       ["v1", null, "unknown"],
     ]);
-    expect(body.summary).toEqual({ favor: 3, against: 0, abstention: 0, absent: 0, unknown: 2, brokeRanks: 1 });
+    // Against the caucus only counts votes with an individual record: v6, where PCP voted against.
+    expect(body.summary).toEqual({
+      favor: 3, against: 0, abstention: 0, absent: 0, unknown: 2, brokeRanks: 1, votesRecorded: 1, votesInferred: 2, againstCaucus: 1,
+    });
+    expect(body.items[1]).toMatchObject({ source: "individual", position: "favor", groupPosition: "against" });
   });
 
   it("shows new votes after a sync, from the kept copy otherwise", async () => {
@@ -222,7 +231,12 @@ describe("GET /parties/:slug/votes", () => {
     expect(body.items[0].initiative).toMatchObject({ id: 1, title: "Lei aprovada e publicada" });
     expect(body.summary).toEqual({ total: 4, favor: 1, against: 0, abstention: 1, absent: 0, unknown: 2, split: 1 });
     expect(body.legislature).toBe("XVII");
-    expect(body.agreement[0]).toEqual({ party: { slug: "pcp", acronym: "PCP" }, compared: 1, same: 1, pct: 100 });
+    expect(body.agreement[0]).toEqual({
+      party: { slug: "pcp", acronym: "PCP" }, compared: 1, same: 1, bothFavor: 0, bothAgainst: 0, bothAbstained: 1,
+      from: expect.any(String), to: expect.any(String), pct: 100,
+    });
+    expect(body.agreementDefinition).toContain("abstenções conjuntas contam como acordo");
+    expect(body.asOf).toEqual(expect.any(String));
   });
 
   it("compares only votes where both took a position, and filters", async () => {

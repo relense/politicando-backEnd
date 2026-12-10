@@ -68,6 +68,9 @@ const proposalSchema = z.object({
     .object({
       summary: z.string().describe('"O que muda": what the proposal changes, in plain words'),
       automatic: z.boolean().describe('Written by a model from the PDF: label it ("Resumo automático") and link the PDF'),
+      aiGenerated: z.boolean().describe("Written by an AI model (the same as automatic): label it as AI-generated"),
+      humanReviewed: z.boolean().describe("Checked by a person before publication. Always false for now: no review step"),
+      reviewedAt: z.string().nullable(),
       updatedAt: z.string(),
     })
     .nullable()
@@ -121,14 +124,17 @@ const proposalDetailSchema = proposalSchema.extend({
       z.object({
         party: partySchema.nullable().describe("The party it's attributed to, when known"),
         speaker: z.string().nullable().describe("The person, as the article names them; null when it's the party's"),
-        text: z.string().describe("What they said about it, as the article reports it (a short quote or a faithful paraphrase)"),
+        text: z.string().describe("Their exact words, quoted from the article (checked word for word; never a paraphrase). Show it in quotation marks"),
+        verbatim: z.literal(true).describe("Always true: only exact quotes are kept"),
+        aiGenerated: z.literal(false).describe("The words are the article's, not a model's (a model only picks the quote)"),
         articleId: z.number(),
         articleTitle: z.string(),
-        source: z.string(),
+        source: z.string().describe("The outlet"),
+        url: z.string().describe("The original report, on the outlet's site"),
         publishedAt: z.string(),
       }),
     )
-    .describe("What parties and politicians said about it, according to the news (never the parliament's record); newest first"),
+    .describe("What parties and politicians said about it: exact quotes from the news, picked automatically (never the parliament's record); newest first"),
 });
 
 const billSchema = z.object({
@@ -181,6 +187,9 @@ export function sessionStage(kind: string, text: string): (typeof SESSION_STAGES
   return null;
 }
 
+/** The Budget's final overall vote, as the bill's vote phase reads ("Votação final global"). */
+const FINAL_VOTE = /final global/i;
+
 export const budgetRoutes =
   (db: Db): FastifyPluginAsyncZod =>
   async (app) => {
@@ -208,7 +217,8 @@ export const budgetRoutes =
         .select()
         .from(budgetVotes)
         .where(sql`${budgetVotes.proposalId} in ${rows.map((r) => r.id)}`)
-        .orderBy(budgetVotes.proposalId, budgetVotes.seq);
+        // Oldest first by date: the source's own order (seq) can list a plenary vote before the committee's.
+        .orderBy(budgetVotes.proposalId, sql`${budgetVotes.votedOn} asc nulls last`, budgetVotes.seq);
       const summaries = new Map(
         (await db.select().from(budgetSummaries).where(sql`${budgetSummaries.proposalId} in ${rows.map((r) => r.id)}`)).map((s) => [s.proposalId, s]),
       );
@@ -235,7 +245,10 @@ export const budgetRoutes =
         result: r.result as (typeof PROPOSAL_RESULTS)[number], resultPhase: r.resultPhase as "committee" | "plenary" | null, unanimous: r.unanimous,
         authors: { parties: r.authorParties.map((s) => party(map, s)).filter((p) => p !== null), deputies: r.authorDeputies, label: r.authorLabel },
         submittedOn: r.submittedOn, lastVotedOn: r.lastVotedOn,
-        plain: ((s) => (s ? { summary: s.summary, automatic: s.automatic, updatedAt: s.updatedAt.toISOString() } : null))(summaries.get(r.id)),
+        plain: ((s) =>
+          s
+            ? { summary: s.summary, automatic: s.automatic, aiGenerated: s.automatic, humanReviewed: false, reviewedAt: null, updatedAt: s.updatedAt.toISOString() }
+            : null)(summaries.get(r.id)),
         documentUrl: r.documentUrl, sourceUrl: BUDGET_DATASET_PAGE,
         scheduled: planned.get(`${r.year}|${r.number}`) ?? [],
         implementation: APPLICABLE.has(r.result) ? (implementations.get(r.id) ?? null) : null,
@@ -512,8 +525,8 @@ export const budgetRoutes =
           ...item,
           news: (found.news.get(item.id) ?? []).map((n) => ({ ...n, publishedAt: n.publishedAt.toISOString() })),
           statements: (found.statements.get(item.id) ?? []).map((st) => ({
-            party: st.party ? party(map, st.party) : null, speaker: st.speaker, text: st.text,
-            articleId: st.articleId, articleTitle: st.articleTitle, source: st.source, publishedAt: st.publishedAt.toISOString(),
+            party: st.party ? party(map, st.party) : null, speaker: st.speaker, text: st.text, verbatim: true as const, aiGenerated: false as const,
+            articleId: st.articleId, articleTitle: st.articleTitle, source: st.source, url: st.url, publishedAt: st.publishedAt.toISOString(),
           })),
         };
       },
@@ -533,19 +546,30 @@ export const budgetRoutes =
               year: z.number(),
               votedFrom: z.string().nullable(),
               votedTo: z.string().nullable(),
-              proposals: z.number(),
+              proposals: z.number().describe("Distinct proposals: a joint proposal counts once"),
+              jointProposals: z.number().describe("Proposals by more than one party. Each of them counts for every author in parties[], so those add up to more than proposals"),
+              awaitingPublication: z
+                .number()
+                .describe("Once the Budget's final overall vote is in: proposals still without a published result (pending or sent_to_plenary), «Resultado por publicar». 0 before it"),
+              finalVoteIn: z.boolean().describe("Whether the Budget's final overall vote (votação final global) is in"),
               votes: z.number().describe("Votes held (a proposal voted in parts counts each part)"),
               ambiguousVotes: z.number(),
               results: resultCountsSchema,
               parties: z.array(
                 z.object({
                   party: partySchema,
-                  proposals: z.number().describe("Proposals it authored (alone or with others)"),
+                  proposals: z.number().describe("Proposals it authored (alone or with others): alone + joint"),
+                  alone: z.number().describe("Proposals it authored alone"),
+                  joint: z.number().describe("Proposals it authored with other parties (also counted for them)"),
                   results: resultCountsSchema.describe("Its proposals, by result"),
                   votesOnOthers: voteCountsSchema.describe("Its group's votes on proposals it didn't author"),
                 }),
               ),
-              topics: z.array(z.object({ topic: z.string(), proposals: z.number() })),
+              topics: z
+                .array(z.object({ topic: z.string(), proposals: z.number() }))
+                .describe("A proposal can have several themes and counts in each, so these add up to more than proposals"),
+              proposalsWithTopic: z.number().describe("Distinct proposals with at least one theme"),
+              multiTopicProposals: z.number().describe("Proposals with more than one theme"),
               lastVotedOn: z.string().nullable(),
               syncedAt: z.string(),
               bills: z.array(billSchema).describe("The Budget's own bill and its votes"),
@@ -595,23 +619,34 @@ export const budgetRoutes =
         ]);
         const emptyResults = () => Object.fromEntries(PROPOSAL_RESULTS.map((r) => [r, 0])) as Record<(typeof PROPOSAL_RESULTS)[number], number>;
         const results = emptyResults();
-        const perParty = new Map<string, { proposals: number; results: ReturnType<typeof emptyResults>; votesOnOthers: Record<(typeof VOTE_VALUES)[number], number> }>();
+        const perParty = new Map<
+          string,
+          { proposals: number; alone: number; joint: number; results: ReturnType<typeof emptyResults>; votesOnOthers: Record<(typeof VOTE_VALUES)[number], number> }
+        >();
         const entry = (slug: string) => {
           let e = perParty.get(slug);
-          if (!e) perParty.set(slug, (e = { proposals: 0, results: emptyResults(), votesOnOthers: { favor: 0, against: 0, abstention: 0, absent: 0 } }));
+          if (!e) perParty.set(slug, (e = { proposals: 0, alone: 0, joint: 0, results: emptyResults(), votesOnOthers: { favor: 0, against: 0, abstention: 0, absent: 0 } }));
           return e;
         };
+        let jointProposals = 0;
+        let proposalsWithTopic = 0;
+        let multiTopicProposals = 0;
         const topics = new Map<string, number>();
         const authorsOf = new Map<number, string[]>();
         for (const p of proposals) {
           const r = p.result as (typeof PROPOSAL_RESULTS)[number];
           results[r]++;
           authorsOf.set(p.id, p.authors);
-          for (const slug of p.authors) {
+          const joint = new Set(p.authors).size > 1;
+          if (joint) jointProposals++;
+          for (const slug of new Set(p.authors)) {
             const e = entry(slug);
             e.proposals++;
+            e[joint ? "joint" : "alone"]++;
             e.results[r]++;
           }
+          if (p.topics.length > 0) proposalsWithTopic++;
+          if (p.topics.length > 1) multiTopicProposals++;
           for (const t of p.topics) topics.set(t, (topics.get(t) ?? 0) + 1);
         }
         for (const v of votes) {
@@ -625,14 +660,19 @@ export const budgetRoutes =
           // Neutral order: by seats, then acronym (as the parliament lists groups).
           .sort((a, b) => b.p.seats - a.p.seats || a.p.acronym.localeCompare(b.p.acronym))
           .map(({ p, e }) => ({ party: { slug: p.slug, acronym: p.acronym, name: p.name }, ...e }));
+        const bills = (await billsByYear(year)).get(year) ?? [];
+        const finalVoteIn = bills.some((b) => b.votes.some((v) => FINAL_VOTE.test(v.phase ?? "")));
         reply.header("Cache-Control", PUBLIC);
         return {
           year, votedFrom: votedFrom ?? null, votedTo: votedTo ?? null,
-          proposals: proposals.length, votes: votes.length, ambiguousVotes: votes.filter((v) => v.ambiguity).length, results,
+          proposals: proposals.length, jointProposals,
+          awaitingPublication: finalVoteIn ? results.pending + results.sent_to_plenary : 0, finalVoteIn,
+          votes: votes.length, ambiguousVotes: votes.filter((v) => v.ambiguity).length, results,
+          proposalsWithTopic, multiTopicProposals,
           parties: partyRows,
           topics: [...topics.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([topic, n]) => ({ topic, proposals: n })),
           lastVotedOn: votes.reduce<string | null>((m, v) => (!m || v.votedOn > m ? v.votedOn : m), null),
-          syncedAt: source.syncedAt.toISOString(), bills: (await billsByYear(year)).get(year) ?? [],
+          syncedAt: source.syncedAt.toISOString(), bills,
           afterVote: (await afterVote(year)).get(year) ?? [],
           schedule: results.pending + results.sent_to_plenary > 0 && !votedFrom && !votedTo ? await schedule(year) : [],
           votingDays: votedFrom || votedTo ? [] : await votingDays(year),

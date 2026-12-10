@@ -65,12 +65,19 @@ export const publishRoutes =
             markdown: z.string().min(1).max(200_000).describe("The whole file: the front matter between --- lines, then the body"),
             draft: z.boolean().default(false).describe("Store it without publishing"),
             author: z.string().trim().min(1).max(100).default("Redação Politicando"),
+            sources: z
+              .array(z.strictObject({ outlet: z.string().trim().min(1).max(100), title: z.string().trim().min(1).max(300), url: z.url({ protocol: /^https?$/ }).max(1000) }))
+              .max(50)
+              .optional()
+              .describe("The outlet reports the post relies on (outlet, headline, link). Without it, the outlet links in the body"),
+            aiGenerated: z.boolean().optional().describe("Written by an AI model. Default: the front matter's ai_generated, else true"),
+            humanReviewed: z.boolean().optional().describe("A person checked it before publication. Default: the front matter's human_reviewed, else false"),
           }),
           response: { 200: result, 400: errorSchema, 401: errorSchema, 409: errorSchema, 429: errorSchema },
         },
       },
       async (request) => {
-        const { markdown, draft, author } = request.body;
+        const { markdown, draft, author, sources, aiGenerated, humanReviewed } = request.body;
         let post;
         try {
           post = parseMarkdownPost(markdown);
@@ -78,6 +85,12 @@ export const publishRoutes =
           throw new ApiError(400, "invalid_article", error instanceof Error ? error.message : String(error));
         }
         if (!post) throw new ApiError(400, "invalid_article", "The front matter needs a slug");
+        if (sources) post.sources = sources;
+        if (aiGenerated !== undefined) post.aiGenerated = aiGenerated;
+        if (humanReviewed !== undefined) {
+          post.humanReviewed = humanReviewed;
+          post.reviewedAt = humanReviewed ? (post.reviewedAt ?? new Date().toISOString()) : null;
+        }
         if (draft) {
           const [live] = await db.select({ status: editorialPosts.status }).from(editorialPosts).where(eq(editorialPosts.slug, post.slug));
           if (live?.status === "published") throw new ApiError(409, "already_published", "This post is live: a draft would replace it at once. Unpublish it first, or publish the change");

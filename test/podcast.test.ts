@@ -87,6 +87,7 @@ describe("podcast", () => {
       imageUrl: "https://i.scdn.co/image/ab6765630000ba8a6eb383b7fa7b539fde8ab893",
       url: "https://open.spotify.com/episode/3SdtZYRNI9rFCjBRxnnkFJ",
       embedUrl: "https://open.spotify.com/embed/episode/3SdtZYRNI9rFCjBRxnnkFJ",
+      aiGenerated: true, syntheticVoice: true, humanReviewed: false,
     });
     expect(body.episodes.map((e: { id: string }) => e.id)).toEqual(["3SdtZYRNI9rFCjBRxnnkFJ", "1111111111111111111111"]);
     expect((await app.inject({ method: "GET", url: "/api/v2/podcast?limit=1" })).json().episodes).toHaveLength(1);
@@ -107,6 +108,7 @@ describe("podcast", () => {
       episodeNumber: null,
       imageUrl: "https://i.scdn.co/image/ab6765630000ba8a6eb383b7fa7b539fde8ab893",
       spotifyUrl: "https://open.spotify.com/episode/3SdtZYRNI9rFCjBRxnnkFJ",
+      aiGenerated: true, syntheticVoice: true, humanReviewed: false,
     });
   });
 

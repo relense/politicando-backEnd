@@ -28,6 +28,15 @@ Base path: `/api/v2`. Article items look the same everywhere (`id`, `title`, `ex
   matched by their full name, or by first and last name ("Carlos Moedas") only when the text
   also names their municipality next to a local-government word ("câmara", "autarca"…), so a
   namesake isn't linked. `name` for mayors is the full name from the ballot.
+- **Where each name was found (`matchedOn`, new):** every item in `parties`, `deputies`,
+  `government` and `people` carries `"matchedOn": "title" | "excerpt"`, or `null` for links made
+  by hand or before the change. An article is only linked to a party or person **named in its
+  headline or excerpt** (a party also counts when one of its deputies is named there): a name
+  that only appears deep in the body no longer links the article. Roundups are never linked to
+  anyone: newsletters, Observador's `/programas/noticiario/` bulletins and podcast roundups
+  ("9h. …", "As notícias das 8h"). The article itself is still kept and searchable. Older links
+  were re-checked with the same rule (`node dist/jobs/linkNews.js --prune`, `--dry-run` to report
+  only), so counts of news per party or person drop.
 - Each item in `initiatives` also has `status` and `lastVote` (`{ date, phase, result, unanimous }`
   or `null`), for the "Ver como votou cada partido" chip.
 

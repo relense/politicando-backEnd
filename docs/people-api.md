@@ -62,8 +62,13 @@ A person who is both a deputy and a Government member gets the same answer from 
   legislatura (2024–2025)" rather than as exact dates.
 - `kind`: `parliament`, `government`, `presidency`, `party`, `local` (municipal and parish
   office) or `other`. Use it for icons or colours.
-- Gaps between `day` steps in the same legislature are real: the deputy suspended their seat,
-  for example to run for President or to join the Government.
+- **Mandate events (new):** this legislature's parliament steps come from every situation the
+  parliament lists for the deputy, each with `"status": "sitting" | "suspended" | "resigned" |
+  "ceased"` and the parliament's own wording in `situation` ("Suspenso(Eleito)", "Renunciou"…).
+  Titles: the deputy title while sitting, "Mandato suspenso", "Renunciou ao mandato", "Mandato
+  cessou". Periods as a substitute ("Suplente") aren't shown. Older legislatures' steps and
+  non-parliament steps have no `status`. Until the first parliament sync after this change,
+  only the sitting periods are known (status `sitting`), and a gap means a suspension.
 
 ### Limits, for now
 

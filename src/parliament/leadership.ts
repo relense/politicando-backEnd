@@ -18,7 +18,7 @@ const int = (value: unknown) => {
 
 /** Party leaders who sit as deputies (from the curated list), with their title. */
 export const PARTY_LEADERS: Readonly<Record<number, string>> = Object.fromEntries(
-  PARTY_LEADERS_LIST.flatMap((l) => (l.deputyId === null ? [] : [[l.deputyId, l.title]])),
+  PARTY_LEADERS_LIST.flatMap((l) => [l, ...(l.coLeaders ?? [])].flatMap((p) => (p.deputyId === null ? [] : [[p.deputyId, l.title]]))),
 );
 
 const WEIGHTS = {

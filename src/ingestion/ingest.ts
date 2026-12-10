@@ -17,9 +17,12 @@ import {
 } from "../db/schema.js";
 import {
   countMentions,
+  isLinkable,
+  linkableParties,
   matchArticle,
   matchNames,
   type DeputyMatch,
+  type MatchedOn,
   type MatchablePerson,
   type MatchableDeputy,
   type MatchableParty,
@@ -38,7 +41,7 @@ import { loadMatchableLocalOfficials } from "../places/localOfficials.js";
 import { GOVERNMENT_ALIASES } from "../government/aliases.js";
 import { PRESIDENT_ALIASES, currentPresident } from "../presidency/presidents.js";
 import { DEPUTY_ALIASES } from "../parliament/aliases.js";
-import { articleKind } from "./kind.js";
+import { articleKind, isRoundup } from "./kind.js";
 import { extractArticle, isGenericHeadline, pickHeadline } from "./extractArticle.js";
 import { parseNewsSitemap, parseRss, type ListingItem } from "./parseListing.js";
 import type { PoliteClient } from "./politeClient.js";
@@ -118,9 +121,10 @@ export const loadMatchableGovernment = async (db: Db): Promise<MatchablePerson<s
     .filter(({ name }) => name.trim().split(/\s+/).length >= 2 && !sitting.has(simpleName(name)))
     .map(({ id, name }) => {
       const alias = GOVERNMENT_ALIASES[name];
-      return alias
-        ? { id, terms: [name], contextTerms: [name, ...alias.withContext], context: alias.context, exclude: alias.exclude }
-        : { id, terms: [name] };
+      const terms = [name, ...(alias?.standalone ?? [])];
+      return alias?.withContext
+        ? { id, terms, contextTerms: [...terms, ...alias.withContext], context: alias.context, exclude: alias.exclude }
+        : { id, terms };
     });
 };
 
@@ -217,6 +221,10 @@ export const SEEN_KEEP_DAYS = 14;
 export const pruneSeen = async (db: Db, now = new Date()) =>
   (await db.execute(sql`delete from seen_source_uris where seen_at < ${now.toISOString()}::timestamptz - make_interval(days => ${SEEN_KEEP_DAYS})`)).rowCount ?? 0;
 
+type Linked<Id> = { id: Id; mentions: number; matchedOn: MatchedOn };
+/** Stored for a link: only headline and summary matches are linked (see isLinkable). */
+const placeOf = (match: { matchedOn: MatchedOn }) => (match.matchedOn === "body" ? null : match.matchedOn);
+
 const saveArticle = (
   db: Db,
   article: typeof articles.$inferInsert,
@@ -224,9 +232,9 @@ const saveArticle = (
     parties: PartyMatch[];
     deputies: DeputyMatch[];
     initiatives: InitiativeMatch[];
-    government: { id: string; mentions: number }[];
-    president: { id: string; mentions: number }[];
-    local?: { id: string; mentions: number }[];
+    government: Linked<string>[];
+    president: Linked<string>[];
+    local?: Linked<string>[];
   },
 ) =>
   db.transaction(async (tx) => {
@@ -236,19 +244,23 @@ const saveArticle = (
       .onConflictDoNothing({ target: articles.sourceUri })
       .returning({ id: articles.id });
     if (!inserted) return;
-    await tx.insert(articleParties).values(
-      matches.parties.map((match) => ({
-        articleId: inserted.id,
-        partyId: match.partyId,
-        mentionCount: match.mentions,
-      })),
-    );
+    if (matches.parties.length > 0) {
+      await tx.insert(articleParties).values(
+        matches.parties.map((match) => ({
+          articleId: inserted.id,
+          partyId: match.partyId,
+          mentionCount: match.mentions,
+          matchedOn: placeOf(match),
+        })),
+      );
+    }
     if (matches.deputies.length > 0) {
       await tx.insert(articleDeputies).values(
         matches.deputies.map((match) => ({
           articleId: inserted.id,
           deputyId: match.deputyId,
           mentionCount: match.mentions,
+          matchedOn: placeOf(match),
         })),
       );
     }
@@ -258,6 +270,7 @@ const saveArticle = (
           articleId: inserted.id,
           memberId: match.id,
           mentionCount: match.mentions,
+          matchedOn: placeOf(match),
         })),
       );
     }
@@ -267,12 +280,13 @@ const saveArticle = (
           articleId: inserted.id,
           presidentId: match.id,
           mentionCount: match.mentions,
+          matchedOn: placeOf(match),
         })),
       );
     }
     if (matches.local?.length) {
       await tx.insert(articleLocalOfficials).values(
-        matches.local.map((match) => ({ articleId: inserted.id, officialId: match.id, mentionCount: match.mentions })),
+        matches.local.map((match) => ({ articleId: inserted.id, officialId: match.id, mentionCount: match.mentions, matchedOn: placeOf(match) })),
       );
     }
     if (matches.initiatives.length > 0) {
@@ -372,12 +386,14 @@ const scanSource = async (
         }
       }
 
-      const text = { title, content: `${description}\n${bodyText}` };
+      const excerpt = toExcerpt(description || bodyText);
+      const text = { title, content: `${description}\n${bodyText}`, lead: excerpt };
       const matches = matchArticle(text, matchable.parties, matchable.deputies);
       const people = matches.parties.length > 0
         ? { government: matchNames(text, matchable.government), president: matchNames(text, matchable.president), local: matchNames(text, matchable.local ?? []) }
         : null;
       // Another country's politics, naming a party like ours ("o Partido Socialista de Pedro Sánchez").
+      // Anyone named anywhere anchors it here, even if not in the headline.
       const anchored = people !== null && (matches.deputies.length + people.government.length + people.president.length + people.local.length > 0);
       if (people && isForeignStory(text, anchored)) {
         await markSeen(db, url);
@@ -387,19 +403,20 @@ const scanSource = async (
           text: `${title}\n${description}\n${bodyText}`.slice(0, INITIATIVE_TEXT_CHARS),
           publishedAt: item.publishedAt,
         });
+        const kind = articleKind(url, section);
+        // Linked only where named in the headline or summary, and never from a roundup.
+        const links = <T extends { matchedOn: MatchedOn }>(found: T[]) => (isRoundup(url, kind, title) ? [] : found.filter(isLinkable));
         await saveArticle(
           db,
+          { sourceUri: url, title, excerpt, url, source: source.domain, imageUrl, publishedAt: item.publishedAt, kind },
           {
-            sourceUri: url,
-            title,
-            excerpt: toExcerpt(description || bodyText),
-            url,
-            source: source.domain,
-            imageUrl,
-            publishedAt: item.publishedAt,
-            kind: articleKind(url, section),
+            parties: isRoundup(url, kind, title) ? [] : linkableParties(matches.parties),
+            deputies: links(matches.deputies),
+            initiatives: initiativeMatches,
+            government: links(people.government),
+            president: links(people.president),
+            local: links(people.local),
           },
-          { ...matches, initiatives: initiativeMatches, ...people },
         );
         stats.matched++;
       } else if (pageUnavailable) {

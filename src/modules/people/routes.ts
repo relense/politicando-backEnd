@@ -25,6 +25,11 @@ import { errorSchema } from "../shared.js";
 const kindSchema = z.enum(["deputy", "government", "president"]);
 
 const stepSchema = z.object({
+  status: z
+    .enum(["sitting", "suspended", "resigned", "ceased"])
+    .optional()
+    .describe("This legislature's mandate steps: sat, suspended the mandate, resigned it, or it ceased. A suspension or a replacement is its own step"),
+  situation: z.string().optional().describe('The parliament\'s own word for it: "Efetivo Temporário", "Suspenso(Eleito)", "Renunciou"…'),
   from: z.string().nullable(),
   to: z.string().nullable().describe("Null while ongoing"),
   precision: z
@@ -60,6 +65,7 @@ export const peopleRoutes =
           name: deputies.name,
           constituency: deputies.constituency,
           sittingPeriods: deputies.sittingPeriods,
+          situationHistory: deputies.situationHistory,
           pastLegislatures: deputies.pastLegislatures,
           positions: deputies.positions,
           roles: deputies.roles,

@@ -513,6 +513,8 @@ describe("election endpoints", () => {
     expect(body[1].lastElection).toEqual({
       id: "legislativas-2025", date: "2025-05-18", votes: 500, validPct: 50.76, mandates: 2,
       lists: ["PPD/PSD.CDS-PP"], coalition: true,
+      byList: [{ list: "PPD/PSD.CDS-PP", votes: 500, validPct: 50.76, mandates: 2, parties: ["psd", "cds-pp"] }],
+      partners: ["cds-pp"],
     });
     expect(body.find((p: { slug: string }) => p.slug === "chega").lastElection).toBeNull();
     expect((await get("/parties?sort=seats")).body[0].slug).toBe("psd");

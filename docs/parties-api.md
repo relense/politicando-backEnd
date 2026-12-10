@@ -23,7 +23,11 @@ with ties in name order.
     "validPct": 33.15,
     "mandates": 91,
     "lists": ["PPD/PSD.CDS-PP", "PPD/PSD.CDS-PP.PPM"],
-    "coalition": true
+    "coalition": true,
+    "byList": [                        // new: each list's own result, and who ran in it
+      { "list": "PPD/PSD.CDS-PP", "votes": 1950000, "validPct": 32.1, "mandates": 89, "parties": ["psd", "cds-pp"] }
+    ],
+    "partners": ["cds-pp", "ppm"]      // new: the other parties it ran with; [] alone
   },
   "leader": {                          // null for parties without seats
     "name": "Luís Montenegro",
@@ -31,8 +35,12 @@ with ties in name order.
     "deputyId": null,                  // set: link to /deputados/:id
     "governmentMemberId": "6d6019…",   // set: link to the Government member page
     "photoUrl": "https://…",           // null when we have no photo (BE, JPP leaders)
-    "asOf": "2026-11-15"               // when the curated list was last checked
-  }
+    "since": "2022-05-28",             // new: when they were elected to the post; null when no source says (never guessed)
+    "sinceSource": "https://rr.pt/…",  // new: the news report that gives `since`
+    "coLeaders": [],                   // new: who shares the post (Livre: Jorge Pinto), same fields as the leader
+    "asOf": "2026-12-10"               // when the curated list was last checked
+  },
+  "asOf": "2026-12-09T07:04:11.000Z"   // new: seats and votes as of the last parliament sync
 }]
 ```
 
@@ -49,6 +57,12 @@ with ties in name order.
 - `leader` is curated by hand (no open source says who leads each party), for the ten
   parties with seats. A leader can be outside parliament: Montenegro and Nuno Melo link to
   their Government pages; the BE and JPP leaders have no page of ours, so show the name only.
+- **`since` (new):** show "Presidente do PSD desde maio de 2022", linking `sinceSource` (the
+  report of the vote). Every date comes with its source; null (hide it) for Isabel Mendes Lopes
+  and Élvio Sousa, where no source gave the day.
+- **`coLeaders` (new):** Livre is led by two spokespeople, Isabel Mendes Lopes (`leader`) and
+  Jorge Pinto (`coLeaders[0]`). Show both, side by side, with the same title. `[]` for every
+  other party. (Rui Tavares stopped being spokesperson in July 2026; the list now says so.)
 
 ## `GET /parties/:slug/votes`
 
@@ -64,8 +78,13 @@ Paging is by page number, not cursor: `total` counts the matching votes, so the 
   "legislature": "XVII",
   "summary": { "total": 2025, "favor": 1184, "against": 282, "abstention": 550, "absent": 0, "unknown": 9, "split": 36 },
   "agreement": [                       // other parties with seats, most aligned first
-    { "party": { "slug": "jpp", "acronym": "JPP" }, "compared": 1823, "same": 1108, "pct": 60.8 }
+    { "party": { "slug": "jpp", "acronym": "JPP" }, "compared": 1823, "same": 1108,
+      "bothFavor": 900, "bothAgainst": 120, "bothAbstained": 88,   // new: same = the three added up
+      "from": "2025-06-10", "to": "2026-12-05",                     // new: first and last vote compared
+      "pct": 60.8 }
   ],
+  "agreementDefinition": "…",          // new: the method in one Portuguese paragraph; show it under the chart
+  "asOf": "2026-12-09T07:04:11.000Z",  // new: the last parliament sync
   "items": [{
     "initiative": { /* initiative summary, as in GET /initiatives */ },
     "vote": { "id": "193280", "date": "2026-10-28", "phase": "Votação final global", "result": "Aprovado", "unanimous": false },
@@ -84,6 +103,10 @@ Paging is by page number, not cursor: `total` counts the matching votes, so the 
 - `basis: "unanimous"`: approved unanimously with no breakdown, counted as favour.
   `unknown`: the party isn't in the record for that vote (e.g. it had no group then).
 - `agreement` leaves out unanimous votes (or everyone would look aligned) and votes where
-  either party's position is unknown. `pct` is null when there's nothing to compare.
+  either party's position is unknown or absent. `pct` is null when there's nothing to compare.
+  **Both abstaining counts as agreeing**: `same = bothFavor + bothAgainst + bothAbstained`.
+  Show the breakdown (e.g. a stacked bar) and `agreementDefinition`, which says so, so a high
+  share made of joint abstentions isn't read as two parties voting for the same things.
+  `compared`, `from` and `to` are the inputs: "1823 votações comparadas, de 10/06/2025 a 05/12/2026".
 - Ideas: a "vota mais vezes com…" bar chart from `agreement`; a tab on the party page with
   the list, filtered by position; the `summary` as a stacked bar.

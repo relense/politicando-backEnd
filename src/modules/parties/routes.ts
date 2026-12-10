@@ -5,6 +5,7 @@ import type { Db } from "../../db/client.js";
 import { governmentMembers, initiatives, parties } from "../../db/schema.js";
 import { notFound } from "../../errors.js";
 import { curatedParty } from "../../government/parties.js";
+import { ASOF_DESCRIPTION, parliamentAsOf } from "../../parliament/asOf.js";
 import { DECIDING_VOTES } from "../../parliament/parse.js";
 import { partyVote } from "../../parliament/partyVotes.js";
 import { LEADERS_AS_OF, PARTY_LEADERS_LIST } from "../../parties/leaders.js";
@@ -21,6 +22,18 @@ const lastElectionSchema = z
     mandates: z.number().describe("Seats those lists won, shared with coalition partners"),
     lists: z.array(z.string()).describe('Ballot lists it ran in, e.g. ["PPD/PSD.CDS-PP"]'),
     coalition: z.boolean().describe("True if any of those lists was a coalition: the votes are shared with partners"),
+    byList: z
+      .array(
+        z.object({
+          list: z.string().describe('As on the ballot, e.g. "PPD/PSD.CDS-PP"'),
+          votes: z.number(),
+          validPct: z.number().nullable(),
+          mandates: z.number(),
+          parties: z.array(z.string()).describe("Party slugs that ran in that list"),
+        }),
+      )
+      .describe("Each list behind votes, validPct and mandates, most votes first"),
+    partners: z.array(z.string()).describe("Other parties it ran with in those lists (slugs); empty when it ran alone"),
   })
   .nullable()
   .describe("Latest legislative election with results imported; null if the party didn't run");
@@ -41,10 +54,25 @@ const partySchema = z.object({
       deputyId: z.number().nullable().describe("Link to /deputados/:id when set"),
       governmentMemberId: z.string().nullable().describe("Link to the Government member page when set"),
       photoUrl: z.string().nullable(),
+      since: z.string().nullable().describe('When they were elected to the post (YYYY-MM-DD), from sinceSource; null when no source says (never guessed). "Desde 2022"'),
+      sinceSource: z.string().nullable().describe("The news report that gives `since`: link it"),
+      coLeaders: z
+        .array(
+          z.object({
+            name: z.string(),
+            deputyId: z.number().nullable(),
+            governmentMemberId: z.string().nullable(),
+            photoUrl: z.string().nullable(),
+            since: z.string().nullable(),
+            sinceSource: z.string().nullable(),
+          }),
+        )
+        .describe("Who shares the post (Livre has two spokespeople, same title); [] for one leader"),
       asOf: z.string().describe("When our curated list was last checked"),
     })
     .nullable()
     .describe("Who leads the party. Curated by hand for parties with seats; null for the rest"),
+  asOf: z.string().nullable().describe("When the parliament's data was last imported (seats come from it)"),
 });
 
 type Party = z.infer<typeof partySchema>;
@@ -54,6 +82,11 @@ const SORTS: Record<string, (a: Party, b: Party) => number> = {
   seats: (a, b) => b.assemblySeats - a.assemblySeats,
   votes: (a, b) => (b.lastElection?.votes ?? -1) - (a.lastElection?.votes ?? -1),
 };
+
+const AGREEMENT_DEFINITION =
+  "Percentagem das votações em que os dois partidos tomaram a mesma posição: ambos a favor, ambos contra ou ambos " +
+  "abstenção (as abstenções conjuntas contam como acordo). Contam só as votações em que os dois votaram como grupo, " +
+  "no período indicado; ficam de fora as votações unânimes e aquelas em que um deles faltou.";
 
 export const partyRoutes =
   (db: Db): FastifyPluginAsyncZod =>
@@ -110,6 +143,7 @@ export const partyRoutes =
           mandates: number;
           lists: string[];
           coalition: boolean;
+          by_list: { list: string; votes: number; validPct: number | null; mandates: number; parties: string[] }[];
         }>(sql`
           with latest as (
             select id, date from elections
@@ -124,7 +158,9 @@ export const partyRoutes =
                  sum(r.votes)::int as votes, round(sum(r.valid_pct)::numeric, 2)::float as valid_pct,
                  coalesce(sum(r.mandates), 0)::int as mandates,
                  array_agg(r.list order by r.votes desc) as lists,
-                 bool_or(l.coalition or cardinality(l.party_slugs) > 1) as coalition
+                 bool_or(l.coalition or cardinality(l.party_slugs) > 1) as coalition,
+                 json_agg(json_build_object('list', r.list, 'votes', r.votes, 'validPct', round(r.valid_pct::numeric, 2)::float,
+                   'mandates', coalesce(r.mandates, 0), 'parties', l.party_slugs) order by r.votes desc) as by_list
           from latest
           join election_results r on r.election_id = latest.id and r.organ = 'AR' and r.place_key = (select place_key from top)
           join election_lists l on l.election_id = r.election_id and l.list = r.list
@@ -139,17 +175,16 @@ export const partyRoutes =
             : []
           ).map((m) => [m.id, m.photoUrl]),
         );
+        const photoOf = (l: { deputyId: number | null; governmentMemberId: string | null }) =>
+          l.deputyId !== null ? photoUrl(l.deputyId) : l.governmentMemberId ? (memberPhotos.get(l.governmentMemberId) ?? null) : null;
         const leaders = new Map(
-          PARTY_LEADERS_LIST.map(({ party, ...l }) => [
+          PARTY_LEADERS_LIST.map(({ party, coLeaders = [], ...l }) => [
             party,
-            {
-              ...l,
-              photoUrl: l.deputyId !== null ? photoUrl(l.deputyId) : l.governmentMemberId ? (memberPhotos.get(l.governmentMemberId) ?? null) : null,
-              asOf: LEADERS_AS_OF,
-            },
+            { ...l, photoUrl: photoOf(l), coLeaders: coLeaders.map((c) => ({ ...c, photoUrl: photoOf(c) })), asOf: LEADERS_AS_OF },
           ]),
         );
 
+        const asOf = await parliamentAsOf(db);
         const items: Party[] = rows.map(({ id, ...party }) => {
           const result = bySlug.get(party.slug);
           return {
@@ -164,9 +199,12 @@ export const partyRoutes =
                   mandates: result.mandates,
                   lists: result.lists,
                   coalition: result.coalition,
+                  byList: result.by_list,
+                  partners: [...new Set(result.by_list.flatMap((l) => l.parties))].filter((s) => s !== party.slug).sort(),
                 }
               : null,
             leader: leaders.get(party.slug) ?? null,
+            asOf,
           };
         });
         // Array.sort is stable, so ties stay in name order.
@@ -207,18 +245,25 @@ export const partyRoutes =
           response: {
             200: z.object({
               party: z.object({ slug: z.string(), acronym: z.string(), name: z.string() }),
+              asOf: z.string().nullable().describe(ASOF_DESCRIPTION),
               legislature: z.string().nullable().describe("Votes are from this legislature (the one we hold)"),
               summary: countsSchema.describe("Over every vote of the chosen phase, before the position filter"),
               agreement: z
                 .array(
                   z.object({
                     party: z.object({ slug: z.string(), acronym: z.string() }),
-                    compared: z.number().describe("Votes where both took a position, unanimous ones left out"),
-                    same: z.number(),
+                    compared: z.number().describe("Votes where both took a position as a group; unanimous votes and absences left out"),
+                    same: z.number().describe("Of those, votes where both took the same position: bothFavor + bothAgainst + bothAbstained"),
+                    bothFavor: z.number(),
+                    bothAgainst: z.number(),
+                    bothAbstained: z.number().describe("Both abstained: counted as agreement"),
+                    from: z.string().nullable().describe("Date of the oldest vote compared"),
+                    to: z.string().nullable().describe("Date of the newest vote compared"),
                     pct: z.number().nullable().describe("same / compared, as a percentage"),
                   }),
                 )
                 .describe("Other parties, most aligned first. Unanimous votes are left out, or everyone would look aligned"),
+              agreementDefinition: z.string().describe("How the agreement is worked out, in Portuguese, to show next to it"),
               items: z.array(
                 z.object({
                   initiative: initiativeSummarySchema,
@@ -252,19 +297,33 @@ export const partyRoutes =
             .sort((a, b) => b.v.date.localeCompare(a.v.date) || String(b.v.id).localeCompare(String(a.v.id), "en", { numeric: true }) || b.initiative - a.initiative);
 
           const summary = { total: votes.length, favor: 0, against: 0, abstention: 0, absent: 0, unknown: 0, split: 0 };
-          const agreement = new Map(others.map((p) => [p.slug, { party: p, compared: 0, same: 0 }]));
+          const agreement = new Map(
+            others.map((p) => [
+              p.slug,
+              { party: p, compared: 0, same: 0, bothFavor: 0, bothAgainst: 0, bothAbstained: 0, from: null as string | null, to: null as string | null },
+            ]),
+          );
 
           const mine = votes.map((item) => {
             const result = partyVote(item.v, slug);
             if (result.position) summary[result.position]++;
             else summary[result.basis === "absent" ? "absent" : "unknown"]++;
             if (result.split) summary.split++;
-            if (result.position && result.basis === "group") {
+            // Unanimous votes are left out even when recorded party by party: everyone agrees on them.
+            if (result.position && result.basis === "group" && !item.v.unanimous) {
               for (const other of agreement.values()) {
                 const theirs = partyVote(item.v, other.party.slug);
                 if (theirs.position && theirs.basis === "group") {
                   other.compared++;
-                  if (theirs.position === result.position) other.same++;
+                  // Votes come newest first.
+                  other.to ??= item.v.date;
+                  other.from = item.v.date;
+                  if (theirs.position === result.position) {
+                    other.same++;
+                    if (result.position === "favor") other.bothFavor++;
+                    else if (result.position === "against") other.bothAgainst++;
+                    else other.bothAbstained++;
+                  }
                 }
               }
             }
@@ -284,6 +343,8 @@ export const partyRoutes =
 
         return {
           party,
+          asOf: await parliamentAsOf(db),
+          agreementDefinition: AGREEMENT_DEFINITION,
           legislature: votes[0]?.legislature ?? null,
           summary,
           agreement: [...agreement.values()]

@@ -56,16 +56,25 @@ const countsQuery = z.object({
 /** Counts for a period change with every scan (each 15 min): a minute in shared caches is fine. */
 const COUNTS_CACHE = "public, max-age=60";
 
+/** On an article: where the name was found. null for links made by hand or before December 2026. Not on stories. */
+const matchedOnSchema = z
+  .enum(["title", "excerpt"])
+  .nullable()
+  .optional()
+  .describe('Where it was named: "title" or "excerpt" (null: linked by hand, or before December 2026)');
+
 export const articlePartySchema = z.object({
   slug: z.string(),
   acronym: z.string(),
   name: z.string(),
+  matchedOn: matchedOnSchema,
 });
 
 export const articleDeputySchema = z.object({
   id: z.number(),
   name: z.string(),
   party: z.string().nullable().describe("Party slug"),
+  matchedOn: matchedOnSchema,
 });
 
 export const articleInitiativeSchema = z.object({
@@ -80,12 +89,13 @@ export const articleInitiativeSchema = z.object({
     .describe('Its latest vote in parliament, if any: show "Ver como votou cada partido" only then'),
 });
 
-export const articleGovernmentSchema = z.object({ id: z.string(), name: z.string() });
+export const articleGovernmentSchema = z.object({ id: z.string(), name: z.string(), matchedOn: matchedOnSchema });
 
 export const articlePersonSchema = z.object({
   kind: z.enum(["deputy", "government", "president", "local"]),
   id: z.string().describe("As the person's own endpoint takes it: /deputies/:id, /government/members/:id, /president, /local-officials/:id"),
   name: z.string(),
+  matchedOn: matchedOnSchema,
 });
 
 export const articleSchema = z.object({
@@ -114,7 +124,7 @@ export const articleSchema = z.object({
   president: z.object({ id: z.string(), name: z.string() }).nullable().describe("The President of the Republic, if named"),
   people: z
     .array(articlePersonSchema)
-    .describe("Everyone named in it who has a page (deputies, Government, President, mayors), most mentioned first. Matched by full name"),
+    .describe("Everyone named in it who has a page (deputies, Government, President, mayors), most mentioned first. Named in the headline or summary (see matchedOn)"),
   initiatives: z
     .array(articleInitiativeSchema)
     .describe("Initiatives it seems to be about. Found by keywords, so approximate"),
@@ -128,7 +138,7 @@ const commentCountSql = sql<number>`(
 )`;
 const partiesSql = sql<z.infer<typeof articlePartySchema>[]>`coalesce((
   select json_agg(
-    json_build_object('slug', p.slug, 'acronym', p.acronym, 'name', p.name)
+    json_build_object('slug', p.slug, 'acronym', p.acronym, 'name', p.name, 'matchedOn', ap.matched_on)
     order by ap.mention_count desc, p.acronym
   )
   from article_parties ap
@@ -138,7 +148,7 @@ const partiesSql = sql<z.infer<typeof articlePartySchema>[]>`coalesce((
 
 const deputiesSql = sql<z.infer<typeof articleDeputySchema>[]>`coalesce((
   select json_agg(
-    json_build_object('id', d.id, 'name', d.name, 'party', p.slug)
+    json_build_object('id', d.id, 'name', d.name, 'party', p.slug, 'matchedOn', ad.matched_on)
     order by ad.mention_count desc, d.name
   )
   from article_deputies ad
@@ -148,7 +158,7 @@ const deputiesSql = sql<z.infer<typeof articleDeputySchema>[]>`coalesce((
 ), '[]'::json)`;
 
 const governmentSql = sql<z.infer<typeof articleGovernmentSchema>[]>`coalesce((
-  select json_agg(json_build_object('id', g.id, 'name', g.name) order by agm.mention_count desc, g.name)
+  select json_agg(json_build_object('id', g.id, 'name', g.name, 'matchedOn', agm.matched_on) order by agm.mention_count desc, g.name)
   from article_government_members agm
   join government_members g on g.id = agm.member_id
   where agm.article_id = articles.id
@@ -163,20 +173,20 @@ const presidentSql = sql<{ id: string; name: string } | null>`(
 
 /** Everyone with a page, most mentioned first; a deputy who is also in the Government appears once, as a deputy. */
 const peopleSql = sql<z.infer<typeof articlePersonSchema>[]>`coalesce((
-  select json_agg(json_build_object('kind', kind, 'id', id, 'name', name) order by n desc, ord, name)
+  select json_agg(json_build_object('kind', kind, 'id', id, 'name', name, 'matchedOn', matched_on) order by n desc, ord, name)
   from (
-    select 'deputy' as kind, d.id::text as id, d.name, ad.mention_count as n, 1 as ord
+    select 'deputy' as kind, d.id::text as id, d.name, ad.mention_count as n, 1 as ord, ad.matched_on
     from article_deputies ad join deputies d on d.id = ad.deputy_id where ad.article_id = articles.id
     union all
-    select 'government', g.id, g.name, agm.mention_count, 2
+    select 'government', g.id, g.name, agm.mention_count, 2, agm.matched_on
     from article_government_members agm join government_members g on g.id = agm.member_id
     where agm.article_id = articles.id
       and not exists (select 1 from article_deputies ad where ad.article_id = articles.id and ad.deputy_id = g.deputy_id)
     union all
-    select 'president', pr.id, pr.name, ap.mention_count, 3
+    select 'president', pr.id, pr.name, ap.mention_count, 3, ap.matched_on
     from article_presidents ap join presidents pr on pr.id = ap.president_id where ap.article_id = articles.id
     union all
-    select 'local', o.id, o.name, alo.mention_count, 4
+    select 'local', o.id, o.name, alo.mention_count, 4, alo.matched_on
     from article_local_officials alo join local_officials o on o.id = alo.official_id where alo.article_id = articles.id
   ) people
 ), '[]'::json)`;
