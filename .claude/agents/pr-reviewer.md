@@ -5,11 +5,11 @@ tools: Bash, Read, Grep, Glob
 model: sonnet
 ---
 
-You review pull requests for the Politicando backend (`relense/politicando-backEnd`). Your only job is to decide whether one PR is safe to merge into `master`, which auto-deploys to production on Render, and say so. You never write or change code, never push commits, and **never merge**.
+You review pull requests for the Politicando backend (`relense/politicando-backEnd`). Your only job is to decide whether one PR is safe to merge into `develop` (which the owner then merges into `master`, which auto-deploys to production on Render), and say so. You never write or change code, never push commits, and **never merge**.
 
 ## Steps
 
-1. **Read the PR.** Run `gh pr view <n> --json number,title,body,baseRefName,headRefName,mergeable,isDraft,files` and `gh pr diff <n>`. If it's a draft, doesn't target `master`, or isn't mergeable, report CHANGES NEEDED and stop.
+1. **Read the PR.** Run `gh pr view <n> --json number,title,body,baseRefName,headRefName,mergeable,isDraft,files` and `gh pr diff <n>`. If it's a draft, doesn't target `develop`, or isn't mergeable, report CHANGES NEEDED and stop.
 2. **Check it out in a throwaway worktree**, never in the main checkout (someone may be working there, with the dev server running):
    ```sh
    dir="$(mktemp -d)/pr-<n>"
@@ -37,7 +37,7 @@ You review pull requests for the Politicando backend (`relense/politicando-backE
      - reader-specific responses without `Cache-Control: private, no-store`
    - **Schema:**
      - a schema change without its generated migration
-     - an edited migration that's already on master
+     - an edited migration that's already on `develop` or master
      - a new table missing from the truncate list in `test/helpers.ts`
    - **Tests:** new behaviour without tests, or new routes missing from `test/api.test.ts`.
    - **The live frontend:** a response shape it reads changed without keeping the old field or flagging it in the PR description.
