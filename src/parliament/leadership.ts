@@ -20,6 +20,19 @@ const int = (value: unknown) => {
 export const PARTY_LEADERS: Readonly<Record<number, string>> = Object.fromEntries(
   PARTY_LEADERS_LIST.flatMap((l) => [l, ...(l.coLeaders ?? [])].flatMap((p) => (p.deputyId === null ? [] : [[p.deputyId, l.title]]))),
 );
+const LEADER_TITLES = new Set(PARTY_LEADERS_LIST.map((l) => l.title));
+
+/**
+ * A deputy's positions as the API serves them: the stored ones (from the parliament's data)
+ * with the party leadership from the curated list put first, read now rather than stored, so a
+ * change to src/parties/leaders.ts shows as soon as it's deployed. A leader title left in stored
+ * positions by an older sync is dropped, so someone who no longer leads never shows as leader.
+ */
+export const currentPositions = (deputyId: number, stored: readonly string[]) => {
+  const leader = PARTY_LEADERS[deputyId];
+  const rest = stored.filter((title) => !LEADER_TITLES.has(title));
+  return leader ? [leader, ...rest] : rest;
+};
 
 const WEIGHTS = {
   partyLeader: 110,
@@ -131,7 +144,8 @@ export const importanceOf = (
   leadership: Map<number, Leadership>,
 ) => {
   const leader = PARTY_LEADERS[deputy.id];
-  const positions = [...(leader ? [leader] : []), ...(leadership.get(deputy.id)?.positions ?? [])];
+  // Only the parliament's own positions are stored: the party leadership is added when served (currentPositions).
+  const positions = leadership.get(deputy.id)?.positions ?? [];
   const score =
     (leader ? WEIGHTS.partyLeader : 0) +
     (leadership.get(deputy.id)?.score ?? 0) +
