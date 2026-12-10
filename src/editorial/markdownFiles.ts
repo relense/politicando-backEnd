@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { editorialPosts } from "../db/schema.js";
+import { NEWS_SOURCES } from "../ingestion/sources.js";
 import { editorialInputSchema } from "../modules/editorial/routes.js";
 
 /*
@@ -16,6 +17,9 @@ import { editorialInputSchema } from "../modules/editorial/routes.js";
  *   subtitle: "..."
  *   tags: [eleições, explicador]
  *   featured: true        # optional: a front-page pick (false takes it off; absent leaves it as is)
+ *   ai_generated: false   # optional: written by a person (default true: these come from the studio)
+ *   human_reviewed: true  # optional: a person checked it before publication (default false)
+ *   reviewed_at: 2026-12-09
  *   ---
  *   Body in Markdown.
  *
@@ -36,7 +40,43 @@ export interface MarkdownPost {
   mediaUrl: string | null;
   /** Null when the file doesn't say, so a choice made in the admin stays. */
   featured: boolean | null;
+  /** Written by an AI model: true unless the front matter says `ai_generated: false`. */
+  aiGenerated: boolean;
+  humanReviewed: boolean;
+  reviewedAt: string | null;
+  /** The outlet reports it relies on: given by the publisher, else the outlet links in its body. */
+  sources: PostSource[];
 }
+
+export interface PostSource {
+  outlet: string;
+  title: string;
+  url: string;
+}
+
+const OUTLETS = NEWS_SOURCES.map((s) => s.domain);
+/** Links in the body to a news outlet we follow ("[Público](https://www.publico.pt/…)"), once each. */
+export const outletLinks = (markdown: string): PostSource[] => {
+  const found = new Map<string, PostSource>();
+  for (const [, text, url] of markdown.matchAll(/(?<!!)\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g)) {
+    let host: string;
+    try {
+      host = new URL(url!).hostname;
+    } catch {
+      continue;
+    }
+    const outlet = OUTLETS.find((d) => host === d || host.endsWith(`.${d}`));
+    if (outlet && !found.has(url!)) found.set(url!, { outlet, title: text!.trim(), url: url! });
+  }
+  return [...found.values()];
+};
+
+const flag = (meta: Record<string, string | string[]>, key: string, fallback: boolean) => {
+  const value = str(meta[key])?.toLowerCase();
+  if (value === undefined || value === null) return fallback;
+  if (value !== "true" && value !== "false") throw new Error(`${key} must be true or false, not "${value}"`);
+  return value === "true";
+};
 
 const unquote = (value: string) => {
   const v = value.trim();
@@ -95,7 +135,14 @@ export const parseMarkdownPost = (text: string): MarkdownPost | null => {
   const featured = str(meta.featured)?.toLowerCase();
   if (featured !== undefined && featured !== "true" && featured !== "false") throw new Error(`featured must be true or false, not "${featured}"`);
   const { authorName: _byline, ...fields } = input;
-  return { ...fields, slug: input.slug!, tags: [...new Set(input.tags)], featured: featured === undefined ? null : featured === "true" };
+  const humanReviewed = flag(meta, "human_reviewed", false);
+  const reviewedAt = str(meta.reviewed_at);
+  if (reviewedAt && Number.isNaN(Date.parse(reviewedAt))) throw new Error(`reviewed_at must be a date, not "${reviewedAt}"`);
+  return {
+    ...fields, slug: input.slug!, tags: [...new Set(input.tags)], featured: featured === undefined ? null : featured === "true",
+    aiGenerated: flag(meta, "ai_generated", true), humanReviewed, reviewedAt: humanReviewed ? (reviewedAt ?? null) : null,
+    sources: outletLinks(input.body),
+  };
 };
 
 /**
@@ -118,7 +165,7 @@ export const saveMarkdownPosts = async (
     const [row] = await db
       .insert(editorialPosts)
       .values({
-        ...post, featured: publish && post.featured !== false, authorName,
+        ...post, reviewedAt: post.reviewedAt ? new Date(post.reviewedAt) : null, featured: publish && post.featured !== false, authorName,
         status: publish ? "published" : "draft", publishedAt: publish ? now : null, createdAt: now, updatedAt: now,
       })
       .onConflictDoUpdate({
@@ -126,6 +173,7 @@ export const saveMarkdownPosts = async (
         set: {
           kind: post.kind, title: post.title, subtitle: post.subtitle, body: post.body, tags: post.tags,
           coverImageUrl: post.coverImageUrl, mediaUrl: post.mediaUrl, ...(!fromRepo && { authorName }), updatedAt: now,
+          aiGenerated: post.aiGenerated, humanReviewed: post.humanReviewed, reviewedAt: post.reviewedAt ? new Date(post.reviewedAt) : null, sources: post.sources,
           ...(publish && { status: "published" as const, publishedAt: sql`coalesce(${editorialPosts.publishedAt}, ${now.toISOString()}::timestamptz)` }),
           ...(post.featured !== null && { featured: publish && post.featured }),
           // A draft going live for the first time is featured, like a new post.
@@ -136,9 +184,11 @@ export const saveMarkdownPosts = async (
           fromRepo ? sql`${editorialPosts.status} = 'published'` : publish ? sql`true` : sql`${editorialPosts.status} <> 'published'`
         } and (
           (${editorialPosts.kind}, ${editorialPosts.title}, ${editorialPosts.subtitle}, ${editorialPosts.body}, ${editorialPosts.tags},
-            ${editorialPosts.coverImageUrl}, ${editorialPosts.mediaUrl}${fromRepo ? sql`` : sql`, ${editorialPosts.authorName}`})
+            ${editorialPosts.coverImageUrl}, ${editorialPosts.mediaUrl}, ${editorialPosts.aiGenerated}, ${editorialPosts.humanReviewed},
+            ${editorialPosts.reviewedAt}, ${editorialPosts.sources}${fromRepo ? sql`` : sql`, ${editorialPosts.authorName}`})
           is distinct from (excluded.kind, excluded.title, excluded.subtitle, excluded.body, excluded.tags,
-            excluded.cover_image_url, excluded.media_url${fromRepo ? sql`` : sql`, excluded.author_name`})
+            excluded.cover_image_url, excluded.media_url, excluded.ai_generated, excluded.human_reviewed,
+            excluded.reviewed_at, excluded.sources${fromRepo ? sql`` : sql`, excluded.author_name`})
           ${publish && !fromRepo ? sql`or ${editorialPosts.status} <> 'published'` : sql``}
           ${post.featured !== null ? sql`or ${editorialPosts.featured} is distinct from ${publish && post.featured}` : sql``})`,
       })

@@ -19,7 +19,10 @@ Headers: `Authorization: Bearer <key>`, `Content-Type: application/json`.
 {
   "markdown": "---\nslug: partidos-nas-noticias\nkind: article\ntitle: \"…\"\nsubtitle: \"…\"\ntags: [partidos, dados]\ncover: https://…/capa.jpg\nfeatured: true\n---\n\nTodos os dias, …",
   "draft": false,
-  "author": "Redação Politicando"
+  "author": "Redação Politicando",
+  "sources": [{ "outlet": "Público", "title": "PS aprova o Orçamento", "url": "https://www.publico.pt/…" }],
+  "aiGenerated": true,
+  "humanReviewed": false
 }
 ```
 
@@ -30,6 +33,13 @@ Headers: `Authorization: Bearer <key>`, `Content-Type: application/json`.
   live: for a published slug it answers **409 `already_published`** (unpublish first, or
   publish the change).
 - `author` (default "Redação Politicando"): the byline.
+- `sources` (new, optional, up to 50): the outlet reports the post relies on, `{ outlet, title,
+  url }` (http/https only). Without it, the links in the body to outlets we follow are used.
+- `aiGenerated` (new, optional): written by an AI model. Default: the front matter's
+  `ai_generated`, else **true**, since posts through this API come from the studio.
+- `humanReviewed` (new, optional): a person checked it before publication; `reviewedAt` is set
+  then (or from the front matter's `reviewed_at`). Default: the front matter's `human_reviewed`,
+  else false. Changing only these flags or `sources` counts as a change.
 
 The answer:
 

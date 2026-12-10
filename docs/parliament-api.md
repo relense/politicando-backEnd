@@ -94,9 +94,14 @@ when a deputy is hovered or opened, never all 230 at once.
     { "network": "Wikidata", "url": "https://www.wikidata.org/wiki/Q…" }
   ],                                               // put every url in the JSON-LD Person's sameAs
   "initiatives": { "total": 20, "approved": 1, "latest": [/* 10 initiative summaries */] },
-  "articles": [/* the 10 latest news articles about them, same shape as /articles */]
+  "articles": [/* the 10 latest news articles about them, same shape as /articles */],
+  "asOf": "2026-12-09T07:04:11.000Z"              // new: data as of the last parliament sync; null before the first
 }
 ```
+
+`birthDate` is the parliament's (null when it doesn't publish one). Each mandate change
+(suspension, resignation, end of mandate, return) is in the deputy's timeline on
+`GET /people/deputy/:id/path` (see people-api.md), newest first, with a `status`.
 
 404 if the ID is unknown. Deputies who left (resigned, suspended) still have a profile
 with `active: false`.
@@ -286,12 +291,20 @@ votes from when they were sitting are included.
 
 ```jsonc
 {
-  "summary": { "favor": 1449, "against": 292, "abstention": 568, "absent": 0, "unknown": 30, "brokeRanks": 7 },
+  "summary": {
+    "favor": 1449, "against": 292, "abstention": 568, "absent": 0, "unknown": 30, "brokeRanks": 7,
+    "votesRecorded": 7,                            // new: votes with an individual record (basis "named")
+    "votesInferred": 2309,                         // new: positions taken from the group or a unanimous vote
+    "againstCaucus": 7                             // new: individual records that differ from the group's position
+  },
+  "asOf": "2026-12-09T07:04:11.000Z",              // new: the last parliament sync (null before the first)
   "items": [{
     "initiative": { "id": 377001, "type": "Projeto de Lei", "number": "412", "title": "...", "status": "approved" },
     "vote": { "id": "190221", "date": "2026-10-28", "phase": "Votação na generalidade", "result": "Aprovado" },
     "position": "favor",                            // null when not known
-    "basis": "group"
+    "basis": "group",
+    "source": "caucus",                             // new: "individual" (named), "caucus" (group/unanimous), null (unknown/absent)
+    "groupPosition": "favor"                        // new: how their group as a whole voted; null when the record doesn't say
   }],
   "nextCursor": "..."
 }
@@ -305,6 +318,13 @@ their group"):
 - `unanimous`: unanimous vote, recorded without a breakdown.
 - `absent`: their group was recorded as absent (`position: null`).
 - `unknown`: their group split without naming who voted which way (`position: null`).
+
+**Voting against the caucus (new):** `againstCaucus` counts only votes with an individual
+record (`source: "individual"`) where the deputy's position differs from `groupPosition`.
+Positions inferred from the group can never differ from it, so they're left out on purpose.
+Say so next to the number, e.g. "Votou contra a bancada em 9 de 9 votos com registo
+individual (as restantes 2317 posições são as da bancada)". Never present it as a share of
+all votes.
 
 A deputy who changed group during the legislature is matched, for each vote, against the
 group they sat for on that day (from the parliament's group history), so a "Nome (PCP)"

@@ -71,8 +71,10 @@ describe("parties", () => {
         deputyId: null,
         governmentMemberId: "6d6019aee9774dde80cc8342401a7065",
         photoUrl: null,
+        since: null,
         asOf: "2026-11-15",
       },
+      asOf: null,
     });
     expect(body.find((party: { slug: string }) => party.slug === "ppm").leader).toBeNull();
   });
@@ -264,7 +266,7 @@ describe("article detail", () => {
     expect(status).toBe(200);
     expect(body.excerpt).toBe("Resumo");
     expect(body.content).toBeUndefined();
-    expect(body.parties).toEqual([{ slug: "ps", acronym: "PS", name: "Partido Socialista" }]);
+    expect(body.parties).toEqual([{ slug: "ps", acronym: "PS", name: "Partido Socialista", matchedOn: null }]);
     expect(body.commentCount).toBe(0);
   });
 

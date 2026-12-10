@@ -12,7 +12,21 @@ import { episodeEmbedUrl, episodeUrl, showEmbedUrl, showUrl } from "../../podcas
  * read from Spotify every hour by the ingest job, so a new one appears with no deploy.
  */
 
+/**
+ * How every episode of our show is made: the script is written by an AI model and read by a
+ * synthetic voice, with no review step for now. Disclosed to listeners (EU AI Act, art. 50).
+ * Change it here if that changes.
+ */
+export const EPISODE_PRODUCTION = { aiGenerated: true, syntheticVoice: true, humanReviewed: false } as const;
+
+const productionSchema = {
+  aiGenerated: z.boolean().describe("The script is written by an AI model: say so"),
+  syntheticVoice: z.boolean().describe("The narration is a synthetic (AI) voice: say so"),
+  humanReviewed: z.boolean().describe("A person checked it before publication"),
+};
+
 const episodeSchema = z.object({
+  ...productionSchema,
   id: z.string().describe("Spotify's episode id"),
   title: z.string().describe('As on Spotify: "18 nov. · Orçamento chega às votações, …"'),
   publishedAt: z.string(),
@@ -51,6 +65,7 @@ export const podcastRoutes =
           imageUrl: r.imageUrl,
           url: episodeUrl(r.id),
           embedUrl: episodeEmbedUrl(r.id),
+          ...EPISODE_PRODUCTION,
         }));
         return { show: { url: showUrl, embedUrl: showEmbedUrl }, latest: episodes[0] ?? null, episodes };
       },
@@ -70,6 +85,7 @@ export const podcastRoutes =
               episodeNumber: z.number().nullable().describe("Spotify doesn't number episodes: null for now"),
               imageUrl: z.string().nullable().describe("The 640px cover, always on i.scdn.co"),
               spotifyUrl: z.string().nullable().describe("The episode on open.spotify.com"),
+              ...productionSchema,
             }),
             404: errorSchema,
           },
@@ -85,6 +101,7 @@ export const podcastRoutes =
           episodeNumber: null,
           imageUrl: r.imageUrl,
           spotifyUrl: episodeUrl(r.id),
+          ...EPISODE_PRODUCTION,
         };
       },
     );

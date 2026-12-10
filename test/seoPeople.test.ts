@@ -75,7 +75,7 @@ describe("local officials", () => {
     expect((await get("/local-officials/nobody-nowhere")).status).toBe(404);
 
     expect((await get(`/articles/${article.id}`)).body.people).toEqual([
-      { kind: "local", id: "carlos-moedas-lisboa", name: "Carlos Manuel Félix Moedas" },
+      { kind: "local", id: "carlos-moedas-lisboa", name: "Carlos Manuel Félix Moedas", matchedOn: "title" },
     ]);
     expect((await get("/places/LOCAL-110600")).body.mayor).toMatchObject({ id: "carlos-moedas-lisboa" });
     expect((await get("/sitemap/local-official")).body.items).toEqual([{ id: "carlos-moedas-lisboa", lastmod: expect.any(String) }]);

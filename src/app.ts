@@ -91,6 +91,8 @@ export interface AppOptions {
   feedbackLimitPerHour?: number;
   /** What needs a reader account (LOGIN_REQUIRED). Default none: anonymous, keyed by IP. */
   loginRequired?: readonly Participation[];
+  /** "Passa ou chumba": fewest picks before percentages are shown (PREDICTION_SPLIT_MIN). Default 5. */
+  predictionSplitMin?: number;
   registerLimitPerHour?: number;
   /** Keys that may publish blog posts through POST /publish. None: the route doesn't exist. */
   publishKeys?: readonly string[];
@@ -119,6 +121,7 @@ export const buildApp = async ({
   mailer = null,
   feedbackLimitPerHour = 10,
   loginRequired = [],
+  predictionSplitMin = 5,
   registerLimitPerHour = 3,
   publishKeys = [],
   publicApiUrl,
@@ -266,7 +269,7 @@ export const buildApp = async ({
       await api.register(adminRoutes({ db, secureCookies, loginLimitPerMinute }));
       await api.register(accountRoutes({ db, verifyRecaptcha, secureCookies, loginLimitPerMinute, registerLimitPerHour, mail: newsletter }));
       await api.register(notificationRoutes(db));
-      await api.register(predictionRoutes(db));
+      await api.register(predictionRoutes(db, { minForPercent: predictionSplitMin }));
       await api.register(adminRecordRoutes(db));
       await api.register(adminForumRoutes(db, forumSecret));
       await api.register(adminUserRoutes(db));

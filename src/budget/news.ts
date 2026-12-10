@@ -11,8 +11,9 @@ import type { PoliteClient } from "../ingestion/politeClient.js";
  * (docs/budget-api.md). Candidates are articles from around the proposal's dates that use the
  * words its summary gave (src/budget/summarize.ts) and read like Budget news; a model then reads
  * each one and says whether it's about this proposal, and who it reports saying what about it.
- * Every pair is judged once (budget_news). A statement is only ever what an article reports,
- * always kept with that article; the article's text itself isn't stored.
+ * Every pair is judged once (budget_news). A statement is only ever an exact quote from the
+ * article, checked word for word against the text the model read (no paraphrases), always kept
+ * with that article; the article's text itself isn't stored.
  */
 
 export interface StatementFound {
@@ -54,10 +55,11 @@ do Orçamento em geral ou de outra medida parecida. Na dúvida, false.
 medida (a favor, contra, críticas, condições). Uma entrada por pessoa ou partido:
 - "party": a sigla ou nome do partido como aparece na notícia, ou "" se não houver;
 - "speaker": o nome da pessoa como aparece na notícia, ou "" se for o partido;
-- "text": o que disse, numa frase em português de Portugal (no máximo 220 caracteres): uma
-  citação curta entre aspas tal como está na notícia, ou uma paráfrase fiel. Nada que a notícia
-  não diga; nada do jornalista.
-Sem declarações sobre esta medida: lista vazia. Se "about" for false: lista vazia.`;
+- "text": uma citação direta, copiada palavra por palavra da notícia (o que está entre aspas
+  atribuído a essa pessoa ou partido), sem as aspas, no máximo 220 caracteres. Só citações
+  exatas: nunca resumas, nunca parafraseies, nunca juntes frases nem mudes uma palavra. Uma
+  posição relatada pelo jornalista sem citação direta não entra.
+Sem citações diretas sobre esta medida: lista vazia. Se "about" for false: lista vazia.`;
 
 const MAX_ARTICLE_CHARS = 12_000;
 const MAX_STATEMENT = 300;
@@ -119,7 +121,23 @@ export const claudeNewsJudge = (apiKey: string, model = "claude-haiku-5-5"): New
 
 const tidy = (value: unknown, max: number) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) || null : null);
 
-/** Checks a model's answer; statements only come with "about". */
+/** For comparing a quote with the article: one kind of quotation mark and apostrophe, single spaces. */
+const comparable = (value: string) =>
+  value
+    .normalize("NFC")
+    .replace(/[“”«»„"]/g, '"')
+    .replace(/[‘’‚']/g, "'")
+    .replace(/[–—]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** Whether `quote` is in `text` word for word (quotation marks around it, if any, aside). */
+export const isVerbatim = (quote: string, text: string) => {
+  const q = comparable(quote).replace(/^["']+|["']+$/g, "").replace(/[.…]+$/, "").trim();
+  return q.length > 0 && comparable(text).includes(q);
+};
+
+/** Checks a model's answer's shape; statements only come with "about". Quotes are checked in linkBudgetNews. */
 export const cleanVerdict = (value: unknown): NewsVerdict | null => {
   const answer = value as { about?: unknown; statements?: unknown } | null;
   if (typeof answer?.about !== "boolean") return null;
@@ -236,16 +254,21 @@ export const linkBudgetNews = async (
         continue; // Tried again on a later run.
       }
       const body = page.status === "ok" ? extractArticle(page.body).text : "";
+      const read = body || candidate.excerpt;
       let verdict: NewsVerdict | null;
       try {
         verdict = await judge(
           { number: proposal.number, title: proposal.title, authors: proposal.authors, summary: proposal.summary },
-          { source: candidate.source, publishedAt: candidate.publishedAt, title: candidate.title, text: body || candidate.excerpt },
+          { source: candidate.source, publishedAt: candidate.publishedAt, title: candidate.title, text: read },
         );
       } catch {
         verdict = null;
       }
       if (!verdict) continue;
+      // Exact quotes only: what isn't in the text word for word (a paraphrase, a slip) is dropped.
+      const quotes = verdict.statements
+        .filter((s) => isVerbatim(s.text, `${candidate.title}\n${read}`))
+        .map((s) => ({ ...s, text: s.text.replace(/^["“«']+|["”»']+$/g, "").trim() }));
       result.checked++;
       await db.transaction(async (tx) => {
         const [judged] = await tx
@@ -255,11 +278,11 @@ export const linkBudgetNews = async (
           .returning({ articleId: budgetNews.articleId });
         if (!judged || !verdict.about) return;
         result.linked++;
-        if (verdict.statements.length === 0) return;
+        if (quotes.length === 0) return;
         await tx.insert(budgetStatements).values(
-          verdict.statements.map((s) => ({ proposalId: proposal.id, articleId: candidate.id, party: partyOf(s.party), speaker: s.speaker, text: s.text })),
+          quotes.map((s) => ({ proposalId: proposal.id, articleId: candidate.id, party: partyOf(s.party), speaker: s.speaker, text: s.text })),
         );
-        result.statements += verdict.statements.length;
+        result.statements += quotes.length;
       });
     }
   }
@@ -283,6 +306,7 @@ export const budgetNewsFor = async (db: Db, proposalIds: number[]) => {
       articleId: articles.id,
       articleTitle: articles.title,
       source: articles.source,
+      url: articles.url,
       publishedAt: articles.publishedAt,
     })
     .from(budgetStatements)

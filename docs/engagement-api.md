@@ -121,6 +121,8 @@ nothing is coming up, so hide the block or say "Sem votações esta semana".
 - **`replyCount`:** replies in the megathread ("48 respostas"). 0 while upcoming.
 - **`count`:** how many readers picked so far ("1 842 previsões até agora"). It's the number only, with no split, so it can't steer anyone. 0 while upcoming.
 - **`split`** (`{pass, fail}`) is **null until this reader has picked**, so the crowd can't steer them. Show it after they pick.
+- **`minForPercent` (new):** on `/predictions/open`, the initiative box and `/me/predictions`: the fewest picks before the split is shown as percentages (server setting `PREDICTION_SPLIT_MIN`, default 5). Below it, show the counts ("3 passa, 1 chumba") instead. Use this instead of a constant in the site. Once the vote is decided, show the final split whatever the count.
+- **Outcome in the box (new):** once the vote is in, the box's `outcome` is filled straight away, even before the morning settle job runs.
 - **`threadId`:** the vote's megathread, created when picks open (null while upcoming). Link it from the card ("Defende a tua escolha").
 - **`plain` and `topics`:** the same plain-language reading as `GET /initiatives` (by fixed rules, no AI). Use `plain.title` when it isn't null, plus the type explainer. There's no longer summary: for "Ler a proposta em linguagem simples →", link to the initiative page.
 - `id` is the initiative (`GET /initiatives/:id`).

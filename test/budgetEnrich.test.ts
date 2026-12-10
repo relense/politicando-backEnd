@@ -137,7 +137,12 @@ describe("news and statements about Budget proposals", () => {
 
   it("links the articles about a proposal, with who said what, and judges each pair once", async () => {
     const { about } = await setUp();
-    const client = pages({ "https://x.pt/pnaes": { status: "ok", body: page("A deputada Inês de Sousa Real disse que o plano é urgente. O PS absteve-se e o Chega votou contra.") } });
+    const client = pages({
+      "https://x.pt/pnaes": {
+        status: "ok",
+        body: page("A deputada Inês de Sousa Real disse: “O plano é urgente para os estudantes deslocados.” O PS absteve-se. “É uma frase de alguém”, disse Alguém, da AD."),
+      },
+    });
     const judged: string[] = [];
     const judge: NewsJudge = async (_p, article) => {
       judged.push(article.title);
@@ -145,16 +150,18 @@ describe("news and statements about Budget proposals", () => {
         ? {
             about: true,
             statements: [
-              { party: "PAN", speaker: "Inês de Sousa Real", text: "Diz que o plano é «urgente» para os estudantes deslocados." },
+              // Quoted word for word (the quotation marks may differ): kept.
+              { party: "PAN", speaker: "Inês de Sousa Real", text: "\"O plano é urgente para os estudantes deslocados.\"" },
+              // A paraphrase, not in the article: dropped.
               { party: "Partido Socialista", speaker: null, text: "Absteve-se por considerar o prazo pouco realista." },
-              { party: "AD", speaker: "Alguém", text: "Uma frase de alguém de uma coligação." },
+              { party: "AD", speaker: "Alguém", text: "É uma frase de alguém" },
             ],
           }
         : { about: false, statements: [] };
     };
 
     const result = await linkBudgetNews(db, { client, judge, now: NOW });
-    expect(result).toEqual({ checked: 1, linked: 1, statements: 3, unreadable: 0 });
+    expect(result).toEqual({ checked: 1, linked: 1, statements: 2, unreadable: 0 });
     // The rent study has no Budget words and the 2024 one is out of the proposal's dates: never sent.
     expect(judged).toEqual(["Parlamento aprova PNAES 2.0 proposto pelo PAN"]);
     expect(await linkBudgetNews(db, { client, judge, now: NOW })).toMatchObject({ checked: 0 });
@@ -165,10 +172,12 @@ describe("news and statements about Budget proposals", () => {
     expect(body.news).toEqual([expect.objectContaining({ id: about.id, title: "Parlamento aprova PNAES 2.0 proposto pelo PAN" })]);
     expect(body.statements.map((s: { party: { slug: string } | null; speaker: string | null }) => [s.party?.slug ?? null, s.speaker])).toEqual([
       ["pan", "Inês de Sousa Real"],
-      ["ps", null],
       [null, "Alguém"],
     ]);
-    expect(body.statements[0]).toMatchObject({ articleId: about.id, source: about.source, text: "Diz que o plano é «urgente» para os estudantes deslocados." });
+    expect(body.statements[0]).toMatchObject({
+      articleId: about.id, source: about.source, url: "https://x.pt/pnaes", verbatim: true, aiGenerated: false,
+      text: "O plano é urgente para os estudantes deslocados.",
+    });
   });
 
   it("tries an unreachable article again later, and reads the excerpt when the page is closed", async () => {

@@ -81,7 +81,9 @@ describe("ingest", () => {
       .from(articleParties)
       .innerJoin(parties, eq(parties.id, articleParties.partyId))
       .orderBy(asc(parties.slug));
-    expect(links.map((l) => l.slug)).toEqual(["il", "ps", "psd"]);
+    // PSD and IL are only named in the page's body: the article is kept, but linked to PS alone.
+    expect(links.map((l) => l.slug)).toEqual(["ps"]);
+    expect((await db.select({ on: articleParties.matchedOn }).from(articleParties))[0]?.on).toBe("title");
   });
 
   it("strips double-escaped HTML before cutting the excerpt to length", async () => {

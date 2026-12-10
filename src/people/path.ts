@@ -8,7 +8,14 @@ import { legislatureDates } from "../parliament/legislatures.js";
 
 export type StepKind = "election" | "parliament" | "government" | "presidency" | "party" | "local" | "other";
 
+/** For a sitting in this legislature: sat, suspended the mandate, resigned it, or it ceased. */
+export type MandateStatus = "sitting" | "suspended" | "resigned" | "ceased";
+
 export interface PathStep {
+  /** Mandate steps of the current legislature only. */
+  status?: MandateStatus;
+  /** The parliament's own word for it ("Efetivo Temporário", "Suspenso(Eleito)"). */
+  situation?: string;
   from: string | null;
   to: string | null;
   /** "day": exact dates. "legislature": they sat at some point in this legislature, whose dates these are. */
@@ -24,6 +31,8 @@ export interface DeputyRecord {
   id: number;
   constituency: string;
   sittingPeriods: { from: string; to: string | null }[];
+  /** Every listed situation this legislature; empty before the first sync that keeps them. */
+  situationHistory?: { situation: string; from: string; to: string | null }[];
   pastLegislatures: string[];
   positions: string[];
   roles: { title: string; current: boolean }[];
@@ -58,12 +67,38 @@ export const deputySteps = (d: DeputyRecord): PathStep[] => {
       kind: "parliament", current: false, source,
     }];
   });
-  const now = d.sittingPeriods.map((p): PathStep => ({
-    from: p.from, to: p.to, precision: "day",
-    title, detail: `${d.legislature} legislatura, ${d.gender === "F" ? "eleita" : "eleito"} por ${d.constituency}`,
-    kind: "parliament", current: p.to === null, source,
-  }));
+  const detail = `${d.legislature} legislatura, ${d.gender === "F" ? "eleita" : "eleito"} por ${d.constituency}`;
+  const history = (d.situationHistory ?? []).flatMap((s): PathStep[] => {
+    const status = mandateStatus(s.situation);
+    if (!status) return [];
+    return [{
+      status, situation: s.situation, from: s.from, to: s.to, precision: "day",
+      title: status === "sitting" ? title : MANDATE_TITLES[status],
+      detail, kind: "parliament", current: status === "sitting" && s.to === null, source,
+    }];
+  });
+  // Before the first sync that keeps each situation, only the sitting periods are known.
+  const now = history.length > 0
+    ? history
+    : d.sittingPeriods.map((p): PathStep => ({
+        status: "sitting", from: p.from, to: p.to, precision: "day", title, detail, kind: "parliament", current: p.to === null, source,
+      }));
   return [...past, ...now];
+};
+
+const MANDATE_TITLES: Record<Exclude<MandateStatus, "sitting">, string> = {
+  suspended: "Mandato suspenso",
+  resigned: "Renunciou ao mandato",
+  ceased: "Mandato cessou",
+};
+
+/** The parliament's situation as a mandate status; null for substitutes who weren't sitting ("Suplente"). */
+export const mandateStatus = (situation: string): MandateStatus | null => {
+  if (situation.startsWith("Efetivo")) return "sitting";
+  if (situation.startsWith("Suspenso")) return "suspended";
+  if (situation.startsWith("Renunci")) return "resigned";
+  if (situation.startsWith("Cess")) return "ceased";
+  return null;
 };
 
 /** Positions they hold now (no dates in the source): party leadership, group and committee roles. */

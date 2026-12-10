@@ -43,3 +43,15 @@ export const articleKind = (url: string, section?: string | null): ArticleKind =
   if (section && /^opini/.test(fold(section.trim()))) return "opinion";
   return "news";
 };
+
+/**
+ * A roundup covers many unrelated stories at once: hourly radio bulletins (Observador's
+ * "/programas/noticiario/", headlined "9h. …" or "As notícias das 9h") and newsletters (daily
+ * digests). It stays in the feed, but is never linked to a person or a party: naming someone
+ * among the hour's other news doesn't make it about them.
+ */
+export const isRoundup = (url: string, kind: ArticleKind, title = ""): boolean => {
+  if (kind === "newsletter") return true;
+  if (/\/programas\/noticiario(?:\/|$)/.test(url)) return true;
+  return kind === "podcast" && /^(?:\d{1,2}h\.|as not[ií]cias das \d)/i.test(title.trim());
+};

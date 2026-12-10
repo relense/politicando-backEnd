@@ -83,8 +83,12 @@ const myItemSchema = z.object({
   tally: tallySchema,
 });
 
+const minForPercentSchema = z
+  .number()
+  .describe("Fewest picks before showing the split as percentages (PREDICTION_SPLIT_MIN). Once decided, show the final split whatever the count");
+
 export const predictionRoutes =
-  (db: Db): FastifyPluginAsyncZod =>
+  (db: Db, { minForPercent = 5 }: { minForPercent?: number } = {}): FastifyPluginAsyncZod =>
   async (app) => {
     const requireReader = (request: FastifyRequest): Reader => {
       if (!request.reader) throw new ApiError(401, "login_required", "Log in to predict");
@@ -125,7 +129,7 @@ export const predictionRoutes =
             limit: z.coerce.number().int().min(1).max(50).default(10),
             upcoming: z.enum(["true", "false"]).default("false").describe('true: also votes on the agenda whose picks open within the week ("Abre terça 12:00")'),
           }),
-          response: { 200: z.object({ items: z.array(openItemSchema) }) },
+          response: { 200: z.object({ minForPercent: minForPercentSchema, items: z.array(openItemSchema) }) },
         },
       },
       async (request, reply) => {
@@ -155,6 +159,7 @@ export const predictionRoutes =
             limit ${request.query.limit}`)
         ).rows;
         return {
+          minForPercent,
           items: rows.map((r) => ({
             id: r.id,
             type: r.type,
@@ -200,6 +205,7 @@ export const predictionRoutes =
       voteDate: z.string().nullable(),
       voteResult: z.string().nullable().describe('decided: "Aprovado", "Rejeitado" or "Prejudicado"; null when it was decided without a vote (withdrawn…)'),
       outcome: z.enum(["hit", "miss", "void"]).nullable().describe("This reader's, once decided; null when anonymous or no pick"),
+      minForPercent: minForPercentSchema,
     });
 
     app.get(
@@ -240,7 +246,7 @@ export const predictionRoutes =
         };
         const upcoming = (opensAt: Date, closesAt: Date) => ({
           ...about, state: "upcoming" as const, count: 0, threadId: null, replyCount: 0, tally: null, voteLabel: nextVoteLabel(row.type, row.votes), myPick: null, split: null, voteDate: null, voteResult: null, outcome: null,
-          opensAt: opensAt.toISOString(), closesAt: closesAt.toISOString(),
+          opensAt: opensAt.toISOString(), closesAt: closesAt.toISOString(), minForPercent,
         });
 
         if (row.closes_at === null || row.opened_at === null || row.opens_at === null) {
@@ -257,7 +263,7 @@ export const predictionRoutes =
         const state = row.open_now ? ("open" as const) : settled ? ("decided" as const) : ("closed" as const);
         const [mine] = userId
           ? await db
-              .select({ pick: predictions.pick, outcome: predictions.outcome })
+              .select({ pick: predictions.pick, outcome: predictions.outcome, updatedAt: predictions.updatedAt })
               .from(predictions)
               .where(and(eq(predictions.userId, userId), eq(predictions.initiativeId, initiativeId)))
           : [];
@@ -275,7 +281,9 @@ export const predictionRoutes =
           split: state !== "open" || mine ? counts : null,
           voteDate: state === "decided" ? (settled?.voteDate ?? null) : null,
           voteResult: state === "decided" ? (settled?.voteResult ?? null) : null,
-          outcome: state === "decided" ? (mine?.outcome ?? null) : null,
+          // Stored by the 07:00 UTC job; until then, worked out now, the same way.
+          outcome: state === "decided" && mine ? (mine.outcome ?? settle(mine, { votes: row.votes, open: row.waiting })?.outcome ?? null) : null,
+          minForPercent,
         };
       },
     );
@@ -363,6 +371,7 @@ export const predictionRoutes =
           response: {
             200: z.object({
               record: z.object({ hits: z.number(), misses: z.number(), pending: z.number(), streak: z.number().describe("Hits in a row, latest first") }),
+              minForPercent: minForPercentSchema,
               items: z.array(myItemSchema),
             }),
             401: errorSchema,
@@ -399,6 +408,7 @@ export const predictionRoutes =
             : await db.select({ outcome: predictions.outcome, resolvedAt: predictions.resolvedAt }).from(predictions).where(eq(predictions.userId, reader.id));
         return {
           record: record(all),
+          minForPercent,
           items: rows.map((r) => ({
             initiativeId: r.initiativeId,
             title: r.title,

@@ -70,10 +70,22 @@ describe("publishing by API key", () => {
     expect(first.json()).toEqual({ slug: "teste-api", status: "published", created: true, changed: true, url: "https://www.politicando.pt/editorial/teste-api" });
     const live = (await app.inject({ method: "GET", url: "/api/v2/editorial/teste-api" })).json();
     expect(live).toMatchObject({ title: "Um artigo pela API", featured: true, authorName: "Redação Politicando", tags: ["teste", "api"] });
+    // Labelled as written by AI and not reviewed, unless the publisher says otherwise.
+    expect(live).toMatchObject({ aiGenerated: true, humanReviewed: false, reviewedAt: null, sources: [] });
 
     expect((await publish({ markdown: article() })).json()).toMatchObject({ created: false, changed: false });
     expect((await publish({ markdown: article("Texto novo."), author: "Ana" })).json()).toMatchObject({ created: false, changed: true });
     expect((await app.inject({ method: "GET", url: "/api/v2/editorial/teste-api" })).json()).toMatchObject({ body: expect.stringMatching(/^Texto novo\./), authorName: "Ana" });
+  });
+
+  it("stores the sources and review flags the publisher sends", async () => {
+    const sources = [{ outlet: "Público", title: "PS aprova o Orçamento", url: "https://www.publico.pt/2026/12/01/a" }];
+    expect((await publish({ markdown: article(), sources, humanReviewed: true })).statusCode).toBe(200);
+    const live = (await app.inject({ method: "GET", url: "/api/v2/editorial/teste-api" })).json();
+    expect(live).toMatchObject({ aiGenerated: true, humanReviewed: true, reviewedAt: expect.any(String), sources });
+    // A change to the flags alone is a change.
+    expect((await publish({ markdown: article(), sources, humanReviewed: false })).json()).toMatchObject({ changed: true });
+    expect((await publish({ markdown: article(), sources: [{ outlet: "X", title: "Y", url: "javascript:alert(1)" }] })).statusCode).toBe(400);
   });
 
   it("stores drafts, unpublishes, and refuses files without a slug", async () => {
