@@ -46,6 +46,7 @@ import type { RecaptchaVerifier } from "./modules/comments/recaptcha.js";
 import { commentRoutes } from "./modules/comments/routes.js";
 import { type NewsletterSettings, newsletterRoutes } from "./modules/newsletter/routes.js";
 import type { Mailer } from "./newsletter/mailer.js";
+import type { GoogleSettings } from "./accounts/google.js";
 import { contractRoutes } from "./modules/contracts/routes.js";
 import { historyRoutes } from "./modules/history/routes.js";
 import { legislatureRoutes } from "./modules/legislatures/routes.js";
@@ -93,6 +94,8 @@ export interface AppOptions {
   loginRequired?: readonly Participation[];
   /** "Passa ou chumba": fewest picks before percentages are shown (PREDICTION_SPLIT_MIN). Default 5. */
   predictionSplitMin?: number;
+  /** "Entrar com Google"; without it, those routes answer 503 google_unavailable. */
+  google?: GoogleSettings | null;
   registerLimitPerHour?: number;
   /** Keys that may publish blog posts through POST /publish. None: the route doesn't exist. */
   publishKeys?: readonly string[];
@@ -122,6 +125,7 @@ export const buildApp = async ({
   feedbackLimitPerHour = 10,
   loginRequired = [],
   predictionSplitMin = 5,
+  google = null,
   registerLimitPerHour = 3,
   publishKeys = [],
   publicApiUrl,
@@ -267,7 +271,7 @@ export const buildApp = async ({
       await api.register(legislatureRoutes(db));
       await api.register(contractRoutes(db, { warm: warmCaches, recheckMs: warmCaches ? 60_000 : 0 }));
       await api.register(adminRoutes({ db, secureCookies, loginLimitPerMinute }));
-      await api.register(accountRoutes({ db, verifyRecaptcha, secureCookies, loginLimitPerMinute, registerLimitPerHour, mail: newsletter }));
+      await api.register(accountRoutes({ db, verifyRecaptcha, secureCookies, loginLimitPerMinute, registerLimitPerHour, mail: newsletter, google }));
       await api.register(notificationRoutes(db));
       await api.register(predictionRoutes(db, { minForPercent: predictionSplitMin }));
       await api.register(adminRecordRoutes(db));

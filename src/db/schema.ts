@@ -1509,7 +1509,8 @@ export const users = pgTable(
     id: integer().primaryKey().generatedAlwaysAsIdentity(),
     /** Public, shown on everything they post; unique ignoring case. */
     username: text().notNull(),
-    passwordHash: text("password_hash").notNull(),
+    /** Null for accounts made with Google that haven't set a password (src/accounts/google.ts). */
+    passwordHash: text("password_hash"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
     /** Set by a moderator: banned, the account can't log in or take part. */
@@ -1537,6 +1538,24 @@ export const users = pgTable(
     // Unique once confirmed: typing someone else's address can't block it, confirming it can't steal it.
     uniqueIndex("users_confirmed_email_idx").on(table.email).where(sql`${table.emailConfirmedAt} is not null`),
   ],
+);
+
+/**
+ * Sign-in providers linked to an account ("Entrar com Google"): the provider's own stable id
+ * for the person (`sub`), never their name or photo. One provider identity, one account.
+ */
+export const userIdentities = pgTable(
+  "user_identities",
+  {
+    provider: text().$type<"google">().notNull(),
+    subject: text().notNull(),
+    userId: integer("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** The verified email the provider gave when linked (for support; the account's own email is users.email). */
+    email: text(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.provider, table.subject] }), index("user_identities_user_idx").on(table.userId)],
 );
 
 export const userSessions = pgTable(

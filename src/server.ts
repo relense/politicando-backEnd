@@ -25,6 +25,10 @@ const app = await buildApp({
   secureCookies: config.COOKIE_SECURE,
   loginRequired: config.LOGIN_REQUIRED,
   predictionSplitMin: config.PREDICTION_SPLIT_MIN,
+  google:
+    config.GOOGLE_CLIENT_ID && config.GOOGLE_CLIENT_SECRET
+      ? { clientId: config.GOOGLE_CLIENT_ID, clientSecret: config.GOOGLE_CLIENT_SECRET, redirectUrl: `${config.SITE_URL.replace(/\/$/, "")}/conta/google` }
+      : null,
   publishKeys: config.PUBLISH_API_KEYS,
   publicApiUrl: config.PUBLIC_API_URL,
   revalidate: createRevalidator(),

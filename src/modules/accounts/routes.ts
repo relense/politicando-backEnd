@@ -15,6 +15,7 @@ import {
   restrictionOf,
 } from "../../accounts/sessions.js";
 import { restrictedError } from "../../accounts/participant.js";
+import { GoogleError, authorizationUrl, decodeAttempt, encodeAttempt, exchangeCode, newAttempt, randomUsername, sameState, type GoogleSettings } from "../../accounts/google.js";
 import { readResetToken, readVerifyToken, passwordFingerprint, resetToken, verifyToken, RESET_TTL_HOURS, VERIFY_TTL_HOURS } from "../../accounts/emailTokens.js";
 import type { Db } from "../../db/client.js";
 import { type NewsletterSettings, normalEmail } from "../../newsletter/subscribe.js";
@@ -36,6 +37,7 @@ import {
   userHidden,
   userMutes,
   userReads,
+  userIdentities,
   userSaves,
   users,
 } from "../../db/schema.js";
@@ -48,8 +50,8 @@ import type { RecaptchaVerifier } from "../comments/recaptcha.js";
 import { errorSchema } from "../shared.js";
 
 /*
- * Reader accounts: a username and a password (no email, so no reset by email either). The
- * session is an httpOnly cookie scoped to /api/v2. /me/* syncs what the site used to keep only
+ * Reader accounts: a public username, a password (or a linked Google account), and an optional
+ * private email that recovers it. The session is an httpOnly cookie scoped to /api/v2. /me/* syncs what the site used to keep only
  * in the browser: saved, hidden and muted items, stories read, and the reader's own votes.
  */
 
@@ -77,6 +79,10 @@ const userSchema = z.object({
   askForEmail: z
     .boolean()
     .describe("Show the \"add an email so you don't lose the account\" prompt: no confirmed email, and not dismissed in the last 30 days"),
+  hasPassword: z
+    .boolean()
+    .describe("False for accounts made with Google that haven't set one: PUT /me/password then needs no `current`, and DELETE /me takes `username` instead"),
+  google: z.boolean().describe("A Google account is linked: \"Entrar com Google\" logs into this account"),
 });
 /** How long "Agora não" quiets the add-an-email prompt. */
 const REMIND_AFTER_DAYS = 30;
@@ -129,6 +135,10 @@ const mergeSchema = z.strictObject({
 
 const errors = { 400: errorSchema, 401: errorSchema };
 const pgCode = (error: unknown) => (error as { cause?: { code?: string }; code?: string })?.cause?.code ?? (error as { code?: string })?.code;
+const pgConstraint = (error: unknown) =>
+  (error as { cause?: { constraint?: string }; constraint?: string })?.cause?.constraint ?? (error as { constraint?: string })?.constraint;
+/** Holds "Entrar com Google"'s state, nonce and PKCE verifier between the two steps (ten minutes). */
+const GOOGLE_COOKIE = "politicando_google";
 
 export interface AccountRouteOptions {
   db: Db;
@@ -138,10 +148,12 @@ export interface AccountRouteOptions {
   registerLimitPerHour?: number;
   /** Mail and the signing secret (the newsletter's): without it, account emails answer 503. */
   mail?: NewsletterSettings | null;
+  /** "Entrar com Google": without it, /auth/google/* answer 503 google_unavailable. */
+  google?: GoogleSettings | null;
 }
 
 export const accountRoutes =
-  ({ db, verifyRecaptcha, secureCookies, loginLimitPerMinute = 5, registerLimitPerHour = 3, mail = null }: AccountRouteOptions): FastifyPluginAsyncZod =>
+  ({ db, verifyRecaptcha, secureCookies, loginLimitPerMinute = 5, registerLimitPerHour = 3, mail = null, google = null }: AccountRouteOptions): FastifyPluginAsyncZod =>
   async (app) => {
     const cookie = readerCookieOptions(secureCookies);
     // Everything here is about the reader (and now their email): never cached by anyone else.
@@ -191,6 +203,8 @@ export const accountRoutes =
       emailConfirmed: u.emailConfirmedAt !== null,
       askForEmail: u.emailConfirmedAt === null && (u.emailRemindedAt === null || Date.now() - u.emailRemindedAt.getTime() > REMIND_AFTER_DAYS * 86_400_000),
       newsletter: await newsletterOf(u.email, u.emailConfirmedAt, u.newsletterWanted),
+      hasPassword: u.passwordHash !== null,
+      google: (await db.select({ userId: userIdentities.userId }).from(userIdentities).where(and(eq(userIdentities.userId, u.id), eq(userIdentities.provider, "google"))).limit(1)).length > 0,
     });
 
     // --- Account emails ---------------------------------------------------------------
@@ -419,6 +433,139 @@ export const accountRoutes =
       },
     );
 
+
+    // --- Entrar com Google (src/accounts/google.ts) ---------------------------------------
+
+    const googleCookie = { path: "/api/v2/auth/google", httpOnly: true, sameSite: "lax" as const, secure: secureCookies };
+    const requireGoogle = () => {
+      if (!google) throw new ApiError(503, "google_unavailable", "Signing in with Google isn't available right now");
+      return google;
+    };
+
+    /** The account a Google identity logs into: linked already, or the one with that confirmed email (then linked), or a new one. */
+    const googleAccount = async (subject: string, email: string, signupFrom: string | null) => {
+      const linked = async () =>
+        (await db.select({ user: users }).from(userIdentities).innerJoin(users, eq(users.id, userIdentities.userId))
+          .where(and(eq(userIdentities.provider, "google"), eq(userIdentities.subject, subject))))[0]?.user;
+      const byEmail = async () => (await db.select().from(users).where(and(eq(users.email, email), sql`${users.emailConfirmedAt} is not null`)))[0];
+      const link = async (userId: number) => {
+        await db.insert(userIdentities).values({ provider: "google", subject, userId, email }).onConflictDoNothing();
+        return linked();
+      };
+
+      const known = await linked();
+      if (known) return { user: known, created: false };
+      // An account that confirmed this address is the same person: Google has verified it too.
+      // Never one that hasn't confirmed it (anyone can type an address).
+      const owner = await byEmail();
+      if (owner) return { user: (await link(owner.id))!, created: false };
+
+      for (let attempt = 0; attempt < 10; attempt++) {
+        try {
+          const user = await db.transaction(async (tx) => {
+            const [created] = await tx
+              .insert(users)
+              .values({
+                username: randomUsername(attempt < 5 ? 6 : 9), passwordHash: null, email, emailConfirmedAt: new Date(),
+                lastLoginAt: new Date(), lastSeenAt: new Date(), signupFrom,
+              })
+              .returning();
+            await tx.insert(userIdentities).values({ provider: "google", subject, userId: created!.id, email });
+            return created!;
+          });
+          return { user, created: true };
+        } catch (error) {
+          if (pgCode(error) !== "23505") throw error;
+          // Two tabs finishing at once: the other one made the account, or confirmed the address. Use it.
+          const raced = (await linked()) ?? (await byEmail().then((u) => (u ? link(u.id) : undefined)));
+          if (raced) return { user: raced, created: false };
+          if (pgConstraint(error) !== "users_username_idx") throw error;
+          // The random username was taken: draw another.
+        }
+      }
+      throw new ApiError(503, "google_unavailable", "Couldn't create the account: try again");
+    };
+
+    app.post(
+      "/auth/google/start",
+      {
+        config: { rateLimit: { max: loginLimitPerMinute * 4, timeWindow: "1 minute" } },
+        schema: {
+          tags: ["accounts"],
+          summary: "\"Entrar com Google\", step 1: the Google address to send the reader to",
+          description:
+            "Sets a short-lived httpOnly cookie (ten minutes, Path=/api/v2/auth/google) that step 2 checks, so call it through the site's server like every /auth route. " +
+            "Then navigate the browser to `url`. Google sends the reader back to <site>/conta/google?code=…&state=…",
+          body: z.strictObject({
+            returnTo: z.unknown().optional().describe("The site page to go back to afterwards: a path starting with /, at most 300 characters. Anything else is ignored"),
+          }),
+          response: { 200: z.object({ url: z.string() }), 400: errorSchema, 429: errorSchema, 503: errorSchema },
+        },
+      },
+      async (request, reply) => {
+        const settings = requireGoogle();
+        const attempt = newAttempt(sitePath(request.body.returnTo));
+        reply.setCookie(GOOGLE_COOKIE, encodeAttempt(attempt), { ...googleCookie, maxAge: 600 });
+        return { url: authorizationUrl(settings, attempt) };
+      },
+    );
+
+    app.post(
+      "/auth/google/callback",
+      {
+        config: { rateLimit: { max: loginLimitPerMinute * 4, timeWindow: "1 minute" } },
+        schema: {
+          tags: ["accounts"],
+          summary: "\"Entrar com Google\", step 2: log in with the code Google returned (sets the session cookie)",
+          description:
+            "The /conta/google page posts the `code` and `state` from its address. Logs into the account linked to that Google account, or the one that confirmed the same email, " +
+            "or creates one with a random username (`leitor_482913`) that the reader can change (PATCH /me/username). `created` says which, for the welcome step. Nothing subscribes the newsletter. " +
+            "400 `google_failed`: expired, already used, or not started in this browser (start again). 400 `google_email_unverified`: the Google account has no verified email. " +
+            "403 `account_banned` / `account_suspended` as on /auth/login. 503 `google_unavailable`: not set up, or Google didn't answer.",
+          body: z.strictObject({ code: z.string().min(1).max(2_000), state: z.string().min(1).max(200) }),
+          response: {
+            200: z.object({
+              user: userSchema,
+              created: z.boolean().describe("A new account was made: show its username, a way to change it, and the (unticked) newsletter box"),
+              returnTo: z.string().nullable().describe("The page step 1 was given, to go back to"),
+            }),
+            400: errorSchema,
+            403: errorSchema,
+            429: errorSchema,
+            503: errorSchema,
+          },
+        },
+      },
+      async (request, reply) => {
+        const settings = requireGoogle();
+        const attempt = decodeAttempt(request.cookies[GOOGLE_COOKIE]);
+        // One use: whatever happens next, this attempt is over.
+        reply.clearCookie(GOOGLE_COOKIE, googleCookie);
+        if (!attempt || !sameState(attempt, request.body.state)) {
+          throw new ApiError(400, "google_failed", "This sign-in expired or didn't start in this browser: try again");
+        }
+        let identity: Awaited<ReturnType<typeof exchangeCode>>;
+        try {
+          identity = await exchangeCode(settings, request.body.code, attempt);
+        } catch (error) {
+          if (!(error instanceof GoogleError)) throw error;
+          request.log.warn({ reason: error.reason }, error.message);
+          if (error.reason === "unavailable") throw new ApiError(503, "google_unavailable", "Google didn't answer: try again");
+          throw new ApiError(400, "google_failed", "Google didn't confirm this sign-in: try again");
+        }
+        const email = identity.email ? normalEmail(identity.email) : null;
+        if (!email) throw new ApiError(400, "google_email_unverified", "This Google account has no verified email");
+
+        const { user, created } = await googleAccount(identity.subject, email, attempt.returnTo);
+        const restriction = restrictionOf(user);
+        if (restriction) throw restrictedError(restriction);
+        await db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, user.id));
+        await db.update(userIdentities).set({ lastUsedAt: new Date() }).where(and(eq(userIdentities.provider, "google"), eq(userIdentities.subject, identity.subject)));
+        await startSession(reply, user.id);
+        return { user: await publicUser(user), created, returnTo: attempt.returnTo };
+      },
+    );
+
     app.post(
       "/auth/email/confirm",
       {
@@ -532,7 +679,7 @@ export const accountRoutes =
         const [updated] = await db
           .update(users)
           .set({ passwordHash: await hashPassword(request.body.password), lastLoginAt: new Date() })
-          .where(and(eq(users.id, user.id), eq(users.passwordHash, user.passwordHash)))
+          .where(and(eq(users.id, user.id), user.passwordHash === null ? isNull(users.passwordHash) : eq(users.passwordHash, user.passwordHash)))
           .returning();
         if (!updated) throw new ApiError(400, "invalid_token", "The link was already used");
         await endReaderSessions(db, user.id);
@@ -682,21 +829,50 @@ export const accountRoutes =
       },
     );
 
+    app.patch(
+      "/me/username",
+      {
+        config: { rateLimit: { max: loginLimitPerMinute, timeWindow: "1 minute" } },
+        schema: {
+          tags: ["accounts"],
+          summary: "Change the public username (accounts made with Google start with a random one)",
+          description: "It changes on everything the reader has posted. 409 `username_taken` when another account has it (ignoring case) or it's reserved for the team.",
+          body: z.strictObject({ username: usernameSchema }),
+          response: { 200: userSchema, ...errors, 403: errorSchema, 409: errorSchema, 429: errorSchema },
+        },
+      },
+      async (request) => {
+        const reader = requireReader(request);
+        if (reader.restriction) throw restrictedError(reader.restriction);
+        const { username } = request.body;
+        if (RESERVED.has(username.toLowerCase()) || looksLikeTeam(username)) throw new ApiError(409, "username_taken", "That username is taken");
+        assertPublishable(username);
+        try {
+          const [user] = await db.update(users).set({ username }).where(eq(users.id, reader.id)).returning();
+          return await publicUser(user!);
+        } catch (error) {
+          if (pgCode(error) === "23505") throw new ApiError(409, "username_taken", "That username is taken");
+          throw error;
+        }
+      },
+    );
+
     app.put(
       "/me/password",
       {
         config: { rateLimit: { max: loginLimitPerMinute, timeWindow: "1 minute" } },
         schema: {
           tags: ["accounts"],
-          summary: "Change the password; every other session is logged out",
-          body: z.strictObject({ current: z.string().max(200), new: passwordSchema }),
+          summary: "Change the password (or set one, for an account made with Google); every other session is logged out",
+          description: "`current` is required when the account has a password (`hasPassword`), and ignored when it has none.",
+          body: z.strictObject({ current: z.string().max(200).optional(), new: passwordSchema }),
           response: { 204: z.null(), ...errors, 429: errorSchema },
         },
       },
       async (request, reply) => {
         const reader = requireReader(request);
         const [user] = await db.select().from(users).where(eq(users.id, reader.id));
-        if (!(await verifyPassword(request.body.current, user!.passwordHash))) throw new ApiError(401, "invalid_credentials", "Wrong password");
+        if (user!.passwordHash !== null && !(await verifyPassword(request.body.current ?? "", user!.passwordHash))) throw new ApiError(401, "invalid_credentials", "Wrong password");
         await db.update(users).set({ passwordHash: await hashPassword(request.body.new) }).where(eq(users.id, reader.id));
         await endReaderSessions(db, reader.id, request.cookies[READER_COOKIE]);
         return reply.status(204).send(null);
@@ -993,6 +1169,9 @@ export const accountRoutes =
               state: stateSchema,
               activity: activitySchema,
               reports: z.array(z.object({ kind: z.string(), targetId: z.number(), reason: z.string(), details: z.string().nullable(), createdAt: when })),
+              signIns: z
+                .array(z.object({ provider: z.literal("google"), email: z.string().nullable(), linkedAt: when, lastUsedAt: when }))
+                .describe("Google accounts linked to this one (we keep Google's id for the person and the email it gave, nothing else)"),
             }),
             401: errorSchema,
           },
@@ -1011,6 +1190,9 @@ export const accountRoutes =
           state: await state(userId),
           activity: await activity(userId, true),
           reports: own.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
+          signIns: (await db.select().from(userIdentities).where(eq(userIdentities.userId, userId))).map((i) => ({
+            provider: i.provider, email: i.email, linkedAt: i.createdAt.toISOString(), lastUsedAt: i.lastUsedAt.toISOString(),
+          })),
         };
       },
     );
@@ -1024,14 +1206,21 @@ export const accountRoutes =
           summary: "Delete the account and its data (GDPR)",
           description:
             "Votes, likes and marks are taken off the counts; comments and forum replies are removed; threads they opened stay, blanked, so other people's replies keep their place.",
-          body: z.strictObject({ password: z.string().max(200) }),
+          body: z.strictObject({
+            password: z.string().max(200).optional().describe("Required when the account has a password"),
+            username: z.string().max(40).optional().describe("For an account with no password (made with Google): the reader types their username to confirm"),
+          }),
           response: { 204: z.null(), ...errors, 429: errorSchema },
         },
       },
       async (request, reply) => {
         const { id: userId } = requireReader(request);
         const [user] = await db.select().from(users).where(eq(users.id, userId));
-        if (!(await verifyPassword(request.body.password, user!.passwordHash))) throw new ApiError(401, "invalid_credentials", "Wrong password");
+        if (user!.passwordHash !== null) {
+          if (!(await verifyPassword(request.body.password ?? "", user!.passwordHash))) throw new ApiError(401, "invalid_credentials", "Wrong password");
+        } else if (request.body.username?.trim().toLowerCase() !== user!.username.toLowerCase()) {
+          throw new ApiError(400, "confirmation_mismatch", "Type your username to confirm");
+        }
         await deleteAccount(db, userId);
         reply.clearCookie(READER_COOKIE, cookie);
         return reply.status(204).send(null);

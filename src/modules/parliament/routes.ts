@@ -8,6 +8,7 @@ import { ApiError, notFound } from "../../errors.js";
 import { ASOF_DESCRIPTION, parliamentAsOf } from "../../parliament/asOf.js";
 import { deputyVote, groupOn, groupPosition, wasSitting } from "../../parliament/deputyVotes.js";
 import { partySlugForGroup } from "../../parliament/groups.js";
+import { currentPositions } from "../../parliament/leadership.js";
 import { PRESIDENTS } from "../../presidency/presidents.js";
 import { SEAT_MAP_HEIGHT, SEAT_MAP_LEGISLATURE, SEAT_MAP_SOURCE, SEATS } from "../../parliament/seatMap.js";
 import { articleColumns, articleSchema, decodeOffset, encodeOffset } from "../articles/routes.js";
@@ -334,12 +335,14 @@ export const parliamentRoutes =
         },
       },
       async () => {
-        const rows = await db
-          .select(deputyColumns)
-          .from(deputies)
-          .leftJoin(parties, eq(parties.id, deputies.partyId))
-          .where(eq(deputies.active, true))
-          .orderBy(asc(deputies.name));
+        const rows = (
+          await db
+            .select(deputyColumns)
+            .from(deputies)
+            .leftJoin(parties, eq(parties.id, deputies.partyId))
+            .where(eq(deputies.active, true))
+            .orderBy(asc(deputies.name))
+        ).map((r) => ({ ...r, positions: currentPositions(r.id, r.positions) }));
         const [updated] = await db.select({ at: max(deputies.updatedAt) }).from(deputies);
         const partyRows = await db
           .select({ slug: parties.slug, acronym: parties.acronym, name: parties.name })
@@ -440,6 +443,7 @@ export const parliamentRoutes =
           .leftJoin(parties, eq(parties.id, deputies.partyId))
           .where(eq(deputies.id, id));
         if (!row) throw notFound("Deputy");
+        row.positions = currentPositions(row.id, row.positions);
 
         const authored = sql`exists (
           select 1 from initiative_deputies idp
