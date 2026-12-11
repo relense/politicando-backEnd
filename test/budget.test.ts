@@ -6,6 +6,7 @@ import { budgetBillYear, syncCurrentBudgetBills } from "../src/budget/bills.js";
 import { parseProposals, partyVotes, proposalResult } from "../src/budget/parse.js";
 import { findLegislatures, findProposalFiles, storeBudgetYear, syncBudget } from "../src/budget/sync.js";
 import { agendaEvents, budgetBills, budgetProposals, initiatives, sourceImports } from "../src/db/schema.js";
+import { SourceUnavailableError } from "../src/ingestion/retry.js";
 import { sha256 } from "../src/sources/importLog.js";
 import { sessionStage } from "../src/modules/budget/routes.js";
 import { createTestDb, resetDb } from "./helpers.js";
@@ -169,7 +170,7 @@ describe("syncing a Budget", () => {
     expect((await syncBudget(db, { legislatures: ["XVII"], fetchFn: site(() => text) })).results[0]!.changed).toBe(false);
     expect(await db.select().from(budgetProposals)).toHaveLength(2);
 
-    expect((await syncBudget(db, { legislatures: ["IX"], fetchFn: site(() => text) })).warnings).toEqual(["No IX folder on the Budget dataset page"]);
+    await expect(syncBudget(db, { legislatures: ["IX"], fetchFn: site(() => text), missingFolderDelaysMs: [] })).rejects.toThrow(SourceUnavailableError);
 
     // Every read is in the import log, unchanged ones too, hashed as received (the first with its byte order mark).
     const log = await db.select().from(sourceImports).orderBy(sourceImports.id);
@@ -199,6 +200,26 @@ describe("syncing a Budget", () => {
     expect(await syncBudget(db, { legislatures: ["XVII"], fetchFn: brokenFolder, retryDelaysMs: [0] })).toEqual({
       results: [], warnings: ["XVII folder: HTTP 503 for https://www.parlamento.pt/Cidadania/Paginas/DAOE.aspx?t=17&Path=b"],
     });
+  });
+
+  it("reads the dataset page again when parlamento.pt leaves the folder out, and calls it an outage if it never shows", async () => {
+    const text = JSON.stringify(FILE);
+    let pageCalls = 0;
+    const waits: number[] = [];
+    const sleep = async (ms: number) => void waits.push(ms);
+    // The page answers without the XVII folder twice, then with it.
+    const flaky = (async (input: string | URL | Request) => {
+      if (String(input).endsWith("DAOE.aspx") && ++pageCalls <= 2) return new Response(PAGE.split("\n")[0]!);
+      return site(() => text)(input);
+    }) as typeof fetch;
+    const synced = await syncBudget(db, { legislatures: ["XVII"], fetchFn: flaky, missingFolderDelaysMs: [60_000, 180_000], sleep });
+    expect(synced.results).toMatchObject([{ year: 2027, changed: true }]);
+    expect(waits).toEqual([60_000, 180_000]);
+    expect(pageCalls).toBe(3);
+
+    const never = (async (input: string | URL | Request) =>
+      String(input).endsWith("DAOE.aspx") ? new Response(PAGE.split("\n")[0]!) : site(() => text)(input)) as typeof fetch;
+    await expect(syncBudget(db, { legislatures: ["XVII"], fetchFn: never, missingFolderDelaysMs: [0], sleep })).rejects.toThrow("No XVII folder on the Budget dataset page");
   });
 });
 

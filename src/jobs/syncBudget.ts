@@ -4,6 +4,7 @@ import { enrichBudget } from "../budget/enrich.js";
 import { budgetInDiscussion, syncBudgetSchedule } from "../budget/schedule.js";
 import { syncBudget } from "../budget/sync.js";
 import { createPoliteClient } from "../ingestion/politeClient.js";
+import { isSourceOutage } from "../ingestion/retry.js";
 import { PAST_LEGISLATURES } from "../parliament/pastLegislatures.js";
 import { createOpenDataClient } from "../parliament/openData.js";
 import { loadParliamentConfig } from "../config.js";
@@ -56,10 +57,16 @@ try {
     // voting scripts and the summaries don't depend on them. The run still fails (results is empty).
     let results: Awaited<ReturnType<typeof syncBudget>>["results"] = [];
     let warnings: string[] = [];
+    // parlamento.pt not listing the folder, even after waiting, is an outage on their side: the
+    // run is skipped, not failed, and the next hourly run tries again (as the parliament sync does).
+    let sourceDown = false;
     try {
       ({ results, warnings } = await syncBudget(db, { legislatures: args.includes("--all") ? "all" : [legislature ?? config.PARLIAMENT_LEGISLATURE] }));
     } catch (error) {
-      console.error("Budget files:", error instanceof Error ? error.message : error);
+      sourceDown = isSourceOutage(error);
+      const message = error instanceof Error ? error.message : String(error);
+      if (sourceDown) console.warn(`Budget files skipped, the source is unavailable: ${message}`);
+      else console.error("Budget files:", message);
     }
     for (const result of results) console.log(JSON.stringify(result));
     for (const warning of warnings) console.error(`Budget: ${warning}`);
@@ -106,7 +113,7 @@ try {
       process.exitCode = 1;
     }
     if (results.some((r) => r.changed) || bills > 0 || enriched || scheduled) await createRevalidator()(["budget"]);
-    if (results.length === 0) process.exitCode = 1;
+    if (results.length === 0 && !sourceDown) process.exitCode = 1;
   }
 } catch (error) {
   console.error("Budget sync failed:", error);
