@@ -221,6 +221,12 @@ describe("syncing a Budget", () => {
       String(input).endsWith("DAOE.aspx") ? new Response(PAGE.split("\n")[0]!) : site(() => text)(input)) as typeof fetch;
     await expect(syncBudget(db, { legislatures: ["XVII"], fetchFn: never, missingFolderDelaysMs: [0], sleep })).rejects.toThrow("No XVII folder on the Budget dataset page");
   });
+
+  it("calls it an outage when every file answers with a web page (app.parlamento.pt's NotFound redirect)", async () => {
+    const notFound = "<html><head><title>Not found</title></head></html>";
+    await expect(syncBudget(db, { legislatures: ["XVII"], fetchFn: site(() => notFound) })).rejects.toThrow(SourceUnavailableError);
+    expect(await db.select().from(budgetProposals)).toEqual([]);
+  });
 });
 
 describe("the Budget API", () => {
