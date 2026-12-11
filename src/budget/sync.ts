@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { budgetProposals, budgetSources, budgetVotes } from "../db/schema.js";
 import { findFolderLink } from "../parliament/openData.js";
-import { fetchText, fetchWithRetry, RETRY_DELAYS_MS } from "../ingestion/retry.js";
+import { fetchText, fetchWithRetry, RETRY_DELAYS_MS, SourceUnavailableError } from "../ingestion/retry.js";
 import { fileOf, recordImport } from "../sources/importLog.js";
 import { parseProposals } from "./parse.js";
 
@@ -74,7 +74,15 @@ export const storeBudgetYear = async (db: Db, year: number, url: string, text: s
   return { ...result, changed: true };
 };
 
-/** Syncs every Budget in these legislatures' folders (the current one by default). */
+/** How long to wait before reading the dataset page again when it doesn't list a folder we asked for. */
+export const MISSING_FOLDER_DELAYS_MS: readonly number[] = [60_000, 180_000];
+
+/**
+ * Syncs every Budget in these legislatures' folders (the current one by default). parlamento.pt
+ * sometimes serves the dataset page without the current legislature's folder for a while, so a
+ * missing folder is looked for again; if none of the folders asked for shows up, it throws
+ * SourceUnavailableError (an outage, which the job skips) rather than reporting an empty run.
+ */
 export const syncBudget = async (
   db: Db,
   {
@@ -82,14 +90,31 @@ export const syncBudget = async (
     fetchFn = fetch,
     timeoutMs = 120_000,
     retryDelaysMs = RETRY_DELAYS_MS,
-  }: { legislatures: string[] | "all"; fetchFn?: typeof fetch; timeoutMs?: number; retryDelaysMs?: readonly number[] },
+    missingFolderDelaysMs = MISSING_FOLDER_DELAYS_MS,
+    sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  }: {
+    legislatures: string[] | "all"; fetchFn?: typeof fetch; timeoutMs?: number; retryDelaysMs?: readonly number[];
+    missingFolderDelaysMs?: readonly number[]; sleep?: (ms: number) => Promise<void>;
+  },
 ) => {
   // Tried again on a timeout or a 5xx: one slow answer from parlamento.pt shouldn't fail the run.
   const options = { fetchFn, timeoutMs, delaysMs: retryDelaysMs, onRetry: (error: unknown, wait: number) => console.warn(`${error instanceof Error ? error.message : String(error)}; trying again in ${wait / 1000} s`) };
   const get = (url: string) => fetchText(url, options);
   // The proposal files as received, for the import log's hash (the text drops a byte order mark).
   const getBytes = (url: string) => fetchWithRetry(url, async (r) => new Uint8Array(await r.arrayBuffer()), options);
-  const page = await get(BUDGET_DATASET_PAGE);
+  let page = await get(BUDGET_DATASET_PAGE);
+  if (legislatures !== "all") {
+    for (const wait of missingFolderDelaysMs) {
+      const missing = legislatures.filter((l) => !findFolderLink(page, l));
+      if (missing.length === 0) break;
+      console.warn(`No ${missing.join(", ")} folder on the Budget dataset page; trying again in ${Math.round(wait / 1000)} s`);
+      await sleep(wait);
+      page = await get(BUDGET_DATASET_PAGE);
+    }
+    if (legislatures.every((l) => !findFolderLink(page, l))) {
+      throw new SourceUnavailableError(`No ${legislatures.join(", ")} folder on the Budget dataset page`);
+    }
+  }
   const wanted = legislatures === "all" ? findLegislatures(page) : legislatures;
   const results: BudgetSyncResult[] = [];
   const warnings: string[] = [];
