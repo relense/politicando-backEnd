@@ -118,6 +118,7 @@ export const syncBudget = async (
   const wanted = legislatures === "all" ? findLegislatures(page) : legislatures;
   const results: BudgetSyncResult[] = [];
   const warnings: string[] = [];
+  const unavailable: string[] = [];
   for (const legislature of wanted) {
     const folder = findFolderLink(page, legislature);
     if (!folder) {
@@ -135,11 +136,20 @@ export const syncBudget = async (
       try {
         const raw = await getBytes(file.url);
         // Decoded as response.text() would (UTF-8, without the byte order mark): budget_sources' hash is of this text.
-        results.push(await storeBudgetYear(db, file.year, file.url, new TextDecoder().decode(raw), raw));
+        const text = new TextDecoder().decode(raw);
+        // app.parlamento.pt answers a file it can't serve with a web page (a redirect to its NotFound.html).
+        if (/^\s*</.test(text)) {
+          unavailable.push(`OE${file.year}: ${file.url} answered with a web page, not the file`);
+          continue;
+        }
+        results.push(await storeBudgetYear(db, file.year, file.url, text, raw));
       } catch (error) {
         warnings.push(`OE${file.year}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
+  // Every file answered with a web page: their file server is down, not our import.
+  if (results.length === 0 && warnings.length === 0 && unavailable.length > 0) throw new SourceUnavailableError(unavailable.join("; "));
+  warnings.push(...unavailable);
   return { results, warnings };
 };
