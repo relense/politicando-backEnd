@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { importanceOf, parseLeadership } from "../src/parliament/leadership.js";
+import { currentPositions, importanceOf, parseLeadership } from "../src/parliament/leadership.js";
 import { SEATS } from "../src/parliament/seatMap.js";
 import { estimateSeats, rowOfSeat, seatsFrontToBack } from "../src/parliament/seating.js";
 
@@ -40,8 +40,9 @@ describe("parseLeadership", () => {
 describe("importanceOf", () => {
   it("adds party leadership, positions and capped seniority, and lowers temporary substitutes", () => {
     const leadership = parseLeadership({});
+    // The leadership counts for the seat estimate, but isn't stored: currentPositions adds it when served.
     expect(importanceOf({ id: 6535, situation: "Efetivo", pastLegislatures: ["XVI", "XV"] }, leadership)).toEqual({
-      positions: ["Presidente do CHEGA"],
+      positions: [],
       score: 116,
     });
     expect(importanceOf({ id: 9, situation: "Efetivo", pastLegislatures: Array(20).fill("X") }, leadership).score).toBe(24);
@@ -73,5 +74,16 @@ describe("seating", () => {
     expect(seats.has(4)).toBe(false);
     expect(seats.has(5)).toBe(false);
     expect([seats.get(2), seats.get(3), seats.get(1)]).toEqual([front[0], front[1], front[2]]);
+  });
+});
+
+describe("currentPositions", () => {
+  it("puts the curated party leadership first and drops a leader title an older sync stored", () => {
+    // André Ventura leads Chega; Jorge Pinto shares Livre's post.
+    expect(currentPositions(6535, ["Líder do grupo parlamentar"])).toEqual(["Presidente do CHEGA", "Líder do grupo parlamentar"]);
+    expect(currentPositions(8869, ["Vice-Presidente da Comissão de Ambiente e Energia"])).toEqual(["Porta-voz do LIVRE", "Vice-Presidente da Comissão de Ambiente e Energia"]);
+    // Rui Tavares stopped being spokesperson in July 2026: the stored title goes, the rest stays.
+    expect(currentPositions(7337, ["Porta-voz do LIVRE", "Membro da Comissão Permanente"])).toEqual(["Membro da Comissão Permanente"]);
+    expect(currentPositions(6535, ["Presidente do CHEGA"])).toEqual(["Presidente do CHEGA"]);
   });
 });

@@ -79,6 +79,10 @@ describe("parties", () => {
       asOf: null,
     });
     expect(body.find((party: { slug: string }) => party.slug === "ppm").leader).toBeNull();
+    // Livre's two spokespeople, each with the post's title (never left for the site to call "Líder").
+    const livre = body.find((party: { slug: string }) => party.slug === "livre").leader;
+    expect([livre.name, livre.title]).toEqual(["Isabel Mendes Lopes", "Porta-voz do LIVRE"]);
+    expect(livre.coLeaders.map((c: { name: string; title: string }) => [c.name, c.title])).toEqual([["Jorge Pinto", "Porta-voz do LIVRE"]]);
   });
 });
 
@@ -572,6 +576,8 @@ describe("platform", () => {
       "/api/v2/articles/{id}/view",
       "/api/v2/articles/{id}/vote",
       "/api/v2/auth/email/confirm",
+      "/api/v2/auth/google/callback",
+      "/api/v2/auth/google/start",
       "/api/v2/auth/login",
       "/api/v2/auth/logout",
       "/api/v2/auth/password/forgot",
@@ -647,6 +653,7 @@ describe("platform", () => {
       "/api/v2/me/saved",
       "/api/v2/me/saved/{kind}/{id}",
       "/api/v2/me/state",
+      "/api/v2/me/username",
       "/api/v2/newsletter/confirm",
       "/api/v2/newsletter/subscribe",
       "/api/v2/newsletter/unsubscribe",

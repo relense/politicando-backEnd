@@ -5,7 +5,7 @@ import type { Db } from "../../db/client.js";
 import { deputies, governmentMembers, governmentPositions, parties, presidents } from "../../db/schema.js";
 import { notFound } from "../../errors.js";
 import { LEGISLATURES } from "../../parliament/legislatures.js";
-import { PARTY_LEADERS } from "../../parliament/leadership.js";
+import { PARTY_LEADERS, currentPositions } from "../../parliament/leadership.js";
 import { candidaciesOf } from "../../elections/candidates.js";
 import {
   candidacySteps,
@@ -76,7 +76,7 @@ export const peopleRoutes =
         .from(deputies)
         .leftJoin(parties, eq(parties.id, deputies.partyId))
         .where(eq(deputies.id, id));
-      return row ?? null;
+      return row ? { ...row, positions: currentPositions(row.id, row.positions) } : null;
     };
 
     const memberBy = async (where: ReturnType<typeof eq>) => {

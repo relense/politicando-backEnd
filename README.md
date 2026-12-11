@@ -296,6 +296,19 @@ government and agenda crons) let the jobs tell the website to refresh at once
    `DATABASE_URL="$RENDER_EXTERNAL_URL" npm run editorial:import -- ../politicando-research/articles` from a laptop.
 3. **First admin.** In the API's Shell: `node dist/jobs/createAdmin.js <email> "<name>" admin`,
    then invite the rest from the admin (`docs/admin-api.md`).
+4. **"Entrar com Google"** (optional; the button answers 503 until this is done). In Google Cloud
+   Console › APIs & Services:
+   - Under "OAuth consent screen", set the app name "Politicando", the support email
+     `info@politicando.pt`, the logo, the home page and the privacy policy page, and the
+     authorized domain `politicando.pt`. Use the scopes `openid` and `email` only, then publish
+     the app ("In production").
+   - Under Credentials › Create credentials › OAuth client ID, create a "Web application" with
+     the authorized redirect URI `https://www.politicando.pt/conta/google` (exactly `SITE_URL`
+     plus `/conta/google`).
+   - Put its client ID and secret in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on
+     `politicando-api`.
+
+   For local testing, add `http://localhost:3000/conta/google` to the same client.
 
 Client IPs (rate limits, reCAPTCHA, forum poster IDs) come from `CLIENT_IP_HEADER=true-client-ip`:
 Render passes on whatever `X-Forwarded-For` a client sends, so that header can't be trusted there.

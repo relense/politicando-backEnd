@@ -18,7 +18,8 @@ const sign = (secret: string, data: string) => createHmac("sha256", key(secret))
 const seconds = (now: number) => Math.floor(now / 1000);
 
 /** A short fingerprint of the password hash: changing the password makes old reset links fail. */
-export const passwordFingerprint = (passwordHash: string) => createHash("sha256").update(passwordHash).digest("base64url").slice(0, 16);
+/** Changes when the password does, so a reset link works once. Accounts with no password (made with Google) have a fixed one until they set it. */
+export const passwordFingerprint = (passwordHash: string | null) => createHash("sha256").update(passwordHash ?? "no-password").digest("base64url").slice(0, 16);
 
 const encode = (secret: string, payload: Payload) => {
   const data = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -51,7 +52,7 @@ export const readVerifyToken = (secret: string, token: string, now = Date.now())
     : null;
 };
 
-export const resetToken = (secret: string, userId: number, passwordHash: string, now = Date.now()) =>
+export const resetToken = (secret: string, userId: number, passwordHash: string | null, now = Date.now()) =>
   encode(secret, { p: "reset", u: userId, h: passwordFingerprint(passwordHash), t: seconds(now) });
 
 export const readResetToken = (secret: string, token: string, now = Date.now()) => {

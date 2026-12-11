@@ -1,7 +1,8 @@
 # Reader accounts API
 
-Readers have accounts made of a **public username and a password**, plus an **optional,
-private email**. Once confirmed, the email recovers the account ("esqueci-me da palavra-passe")
+Readers have accounts made of a **public username and a password**, or **"Entrar com Google"**
+(a random username, no password), plus an **optional, private email** (always there, and
+confirmed, with Google). Once confirmed, the email recovers the account ("esqueci-me da palavra-passe")
 and can subscribe the newsletter. It's never shown to anyone else. Once the backend
 setting is on, an account is needed to **comment, post in the forum, vote, like, mark "Importa"
 and report**. Reading never needs one.
@@ -58,7 +59,7 @@ account and their comments carry their username.
   reserved, and so is anything that reads like the team (`Admin_PT`, `EquipaPoliticando`,
   `moderador2`): the same rule as anonymous nicknames. Both answer 409 `username_taken`.
 - Password: 8–200 characters.
-- 201 `{ "user": { "id", "username", "createdAt", "email", "emailConfirmed", "askForEmail", "newsletter" } }`,
+- 201 `{ "user": { "id", "username", "createdAt", "email", "emailConfirmed", "askForEmail", "newsletter", "hasPassword", "google" } }`,
   sets the cookie (they're logged in). With an email, also `emailSent` (whether the confirmation
   went out) and, with the box ticked, `"newsletter": "pending"`. Show "Enviámos-te um email para
   confirmares o endereço" (and the newsletter).
@@ -84,6 +85,62 @@ account and their comments carry their username.
   `rate_limited` past 5 tries a minute per IP.
 
 ### `POST /auth/logout` → 204, ends this session and clears the cookie.
+
+### Entrar com Google (new)
+
+A one-tap way in: no form, no password, no reCAPTCHA. The reader gets an account with a
+**random username** (`leitor_482913`) and their Google email, already confirmed. They can change
+the username later. Two steps, both through the site's server like every `/auth` route:
+
+**1. `POST /auth/google/start`** `{ "returnTo": "/orcamento/2027" }` → `200 { "url": "https://accounts.google.com/o/oauth2/v2/auth?…" }`.
+It also sets a ten-minute httpOnly cookie (`politicando_google`, `Path=/api/v2/auth/google`)
+that step 2 checks. Send the browser to `url` (`window.location.assign(url)`). `returnTo` is the
+page to come back to: a path on the site, anything else is dropped.
+
+**2. Google sends the reader to `/conta/google?code=…&state=…`** (a new page on the site; that
+exact address is registered with Google). The page posts both values straight away:
+
+`POST /auth/google/callback` `{ "code": "…", "state": "…" }` →
+
+```json
+{
+  "user": {
+    "id": 512, "username": "leitor_482913", "createdAt": "2026-12-10T20:31:07.000Z",
+    "email": "ana@gmail.com", "emailConfirmed": true, "askForEmail": false, "newsletter": "none",
+    "hasPassword": false, "google": true
+  },
+  "created": true,
+  "returnTo": "/orcamento/2027"
+}
+```
+
+It sets the session cookie, like `/auth/login`. Which account it logs into:
+1. The one already linked to that Google account.
+2. Otherwise, the account that **confirmed** the same email. It gets linked, so an existing
+   reader can start using the Google button. An unconfirmed address never links, because anyone
+   can type someone else's.
+3. Otherwise, a new account. `created: true`.
+
+**When `created` is true, show a short welcome step** before going to `returnTo` (or `/` when
+it's null):
+- "A tua conta é **leitor_482913**", with a field to change it (`PATCH /me/username`, below).
+- The newsletter box, **unticked**. Ticking it calls `PUT /me/newsletter`; the email is already
+  confirmed, so it subscribes at once. The Google login never subscribes anyone by itself. The
+  account email (recovery, notices) is fine without consent, but the newsletter needs the
+  reader's own yes (GDPR).
+
+If step 2 fails, show the error on `/conta/google`, with a
+"Tentar outra vez" button that starts step 1 again:
+
+| Code | When | Say |
+| --- | --- | --- |
+| 400 `google_failed` | Expired (over 10 minutes), the page was reloaded (each code works once), or it was started in another browser | "O início de sessão com Google expirou. Tenta outra vez." |
+| 400 `google_email_unverified` | The Google account has no verified email | "Esta conta Google não tem um email confirmado." |
+| 403 `account_banned` / `account_suspended` | As on `/auth/login` | As on login |
+| 503 `google_unavailable` | Not set up yet, or Google didn't answer | "O início de sessão com Google não está disponível. Tenta mais tarde ou entra com o teu nome de utilizador." |
+
+The Google button can show as soon as `POST /auth/google/start` stops answering 503. We only ask
+Google for `openid email`: no name, no photo.
 
 ## The email
 
@@ -121,16 +178,17 @@ they forgot.
 
 | Call | What |
 |---|---|
-| `GET /me` | `{ id, username, createdAt, email, emailConfirmed, askForEmail, newsletter }`, or 401. `newsletter`: `"none"`, `"pending"` or `"confirmed"`. While the email isn't confirmed it's only the account's own choice: `"pending"` if the reader asked for it (register box, `PUT /me/newsletter`, `PUT /me/email` with `newsletter: true`), else `"none"`; it never says whether the address itself is subscribed (it might be someone else's). Show the switch on for `"pending"` with "Confirma o teu email para começares a receber" |
+| `GET /me` | `{ id, username, createdAt, email, emailConfirmed, askForEmail, newsletter, hasPassword, google }`, or 401. **New:** `hasPassword` is false for accounts made with Google that haven't set a password: hide "palavra-passe atual" and ask for the username to delete. `google` is true when a Google account is linked. `/me/export` also lists the linked Google account (`signIns`). `newsletter`: `"none"`, `"pending"` or `"confirmed"`. While the email isn't confirmed it's only the account's own choice: `"pending"` if the reader asked for it (register box, `PUT /me/newsletter`, `PUT /me/email` with `newsletter: true`), else `"none"`; it never says whether the address itself is subscribed (it might be someone else's). Show the switch on for `"pending"` with "Confirma o teu email para começares a receber" |
 | `PUT /me/newsletter` | The profile's newsletter switch, on: 200 `{ newsletter, emailSent }`. A confirmed email is `"confirmed"` at once; an unconfirmed one answers `"pending"` (so does `GET /me` from then on), the choice is kept on the account, and the confirmation email goes again, at most every 10 minutes (`emailSent: false` when not); confirming the email subscribes it. 409 `no_email` without an email: offer to add one |
 | `DELETE /me/newsletter` | Switch off: 204, unsubscribes the account's email. With an unconfirmed email it cancels the account's choice, so confirming the email later doesn't subscribe it (whatever link is clicked) |
 | `PUT /me/email` `{ email, newsletter? }` | Add or change the email: 200 `{ user, emailSent }`; a confirmation link is emailed. 5 an hour. `newsletter: true` subscribes the address once confirmed, `false` doesn't. Left out, the earlier choice is kept for the same address (use this for "Reenviar") and is off for a new address. Send the add/change form's box as a real `true`/`false`. Changing away from a subscribed address leaves that address subscribed (its emails carry an unsubscribe link). 409 `email_taken` when another account has already confirmed that address ("Este email já está associado a outra conta") |
 | `DELETE /me/email` | 204, removes it (a newsletter subscription stays, with its own unsubscribe link) |
 | `POST /me/email/remind-later` | 204, "Agora não": `askForEmail` is false for 30 days |
-| `PUT /me/password` `{ current, new }` | 204; logs out every other session. 401 if `current` is wrong |
+| `PATCH /me/username` `{ username }` | **New.** 200 with the user. Same rules as registering (3–20 letters, digits or `_`). 409 `username_taken` (another account has it, ignoring case, or it's reserved for the team). 403 while banned or suspended. It changes on everything they've posted. This is how a Google account's random `leitor_…` name is changed: put it on the account page and in the welcome step |
+| `PUT /me/password` `{ current, new }` | 204; logs out every other session. 401 if `current` is wrong. **When `hasPassword` is false** (an account made with Google), `current` isn't needed: this sets their first password, after which they can also log in with username and password |
 | `GET /me/activity` | Their own visible comments and forum threads and replies, newest first (100 of each) |
 | `GET /me/export` | Everything stored about them, as a JSON download (GDPR access) |
-| `DELETE /me` `{ password }` | 204, see below |
+| `DELETE /me` `{ password }` | 204, see below. **When `hasPassword` is false**, send `{ username }` instead: the reader types their username to confirm (400 `confirmation_mismatch` if it doesn't match, ignoring case) |
 
 `DELETE /me` deletes the account for good:
 - Votes, likes, Importa marks and forum votes come off the totals.
