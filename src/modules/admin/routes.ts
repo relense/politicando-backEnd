@@ -44,6 +44,11 @@ export const adminRoutes =
     };
 
     const requireAdmin = adminGuard(db);
+    // Failed sign-ins per email: after 5, that account refuses logins for 15 minutes, whatever IP
+    // they come from (the rate limit alone is per IP, so many IPs could keep guessing).
+    const failures = new Map<string, { count: number; until: number }>();
+    const LOCK_AFTER = 5;
+    const LOCK_MINUTES = 15;
 
     const startSession = async (reply: FastifyReply, adminId: number) => {
       const { token, expiresAt } = await createSession(db, adminId);
@@ -63,9 +68,19 @@ export const adminRoutes =
       },
       async (request, reply) => {
         const { email, password } = request.body;
+        const lock = failures.get(email);
+        if (lock && lock.count >= LOCK_AFTER && lock.until > Date.now()) {
+          throw new ApiError(429, "too_many_attempts", "Too many failed attempts: try again in a few minutes");
+        }
         const [found] = await db.select().from(admins).where(eq(admins.email, email));
         const valid = await verifyPassword(password, found?.passwordHash ?? DUMMY_HASH);
-        if (!found || !valid || found.disabledAt) throw new ApiError(401, "invalid_credentials", "Wrong email or password");
+        if (!found || !valid || found.disabledAt) {
+          const count = (lock && lock.until > Date.now() ? lock.count : 0) + 1;
+          if (failures.size > 10_000) for (const old of [...failures.keys()].slice(0, 1_000)) failures.delete(old);
+          failures.set(email, { count, until: Date.now() + LOCK_MINUTES * 60_000 });
+          throw new ApiError(401, "invalid_credentials", "Wrong email or password");
+        }
+        failures.delete(email);
         await db.update(admins).set({ lastLoginAt: new Date() }).where(eq(admins.id, found.id));
         await startSession(reply, found.id);
         return { admin: { id: found.id, email: found.email, name: found.name, role: found.role } };

@@ -36,9 +36,22 @@ const queries: Record<Exclude<Kind, "president">, ReturnType<typeof sql>> = {
 };
 
 export const seoRoutes =
-  (db: Db): FastifyPluginAsyncZod =>
+  (db: Db, { cacheMs = 0 }: { cacheMs?: number } = {}): FastifyPluginAsyncZod =>
   async (app) => {
-    const entries = async (kind: Kind, page: number): Promise<{ items: Entry[]; total: number }> => {
+    // Bots fetch sitemaps often and they change slowly: each page is kept a while (the server: 10 minutes).
+    const kept = new Map<string, { at: number; value: Promise<{ items: Entry[]; total: number }> }>();
+    const entries = (kind: Kind, page: number) => {
+      const key = `${kind}:${page}`;
+      const hit = kept.get(key);
+      if (hit && Date.now() - hit.at < cacheMs) return hit.value;
+      const value = load(kind, page);
+      // A failure isn't kept.
+      value.catch(() => kept.delete(key));
+      if (kept.size > 500) kept.clear();
+      kept.set(key, { at: Date.now(), value });
+      return value;
+    };
+    const load = async (kind: Kind, page: number): Promise<{ items: Entry[]; total: number }> => {
       if (kind === "president") {
         const stored = await db.execute<{ id: string; lastmod: string }>(sql`select id, ${ts("updated_at")} as lastmod from presidents`);
         const lastmod = new Map(stored.rows.map((r) => [r.id, r.lastmod]));
@@ -46,10 +59,8 @@ export const seoRoutes =
         return { items: page === 1 ? items : [], total: items.length };
       }
       const query = queries[kind];
-      const [rows, total] = await Promise.all([
-        db.execute<Entry>(sql`${query} limit ${SITEMAP_PAGE_SIZE} offset ${(page - 1) * SITEMAP_PAGE_SIZE}`),
-        db.execute<{ n: number }>(sql`select count(*)::int as n from (${query}) q`),
-      ]);
+      const rows = await db.execute<Entry>(sql`${query} limit ${SITEMAP_PAGE_SIZE} offset ${(page - 1) * SITEMAP_PAGE_SIZE}`);
+      const total = await db.execute<{ n: number }>(sql`select count(*)::int as n from (${query}) q`);
       return {
         items: rows.rows.map((r) => ({ id: r.id, lastmod: r.lastmod, ...(r.level && { level: r.level }) })),
         total: total.rows[0]?.n ?? 0,
@@ -70,15 +81,15 @@ export const seoRoutes =
           },
         },
       },
-      async () => ({
-        pageSize: SITEMAP_PAGE_SIZE,
-        kinds: await Promise.all(
-          kinds.map(async (kind) => {
-            const { total } = await entries(kind, 1);
-            return { kind, count: total, pages: Math.max(1, Math.ceil(total / SITEMAP_PAGE_SIZE)) };
-          }),
-        ),
-      }),
+      async () => {
+        // One kind after another: in parallel, one request took 20 connections.
+        const counted = [];
+        for (const kind of kinds) {
+          const { total } = await entries(kind, 1);
+          counted.push({ kind, count: total, pages: Math.max(1, Math.ceil(total / SITEMAP_PAGE_SIZE)) });
+        }
+        return { pageSize: SITEMAP_PAGE_SIZE, kinds: counted };
+      },
     );
 
     app.get(

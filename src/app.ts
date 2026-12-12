@@ -16,7 +16,7 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
-import { type Participation, limitKey, participantFor } from "./accounts/participant.js";
+import { type Participation, participantFor } from "./accounts/participant.js";
 import { READER_COOKIE, readerCookieOptions, sessionReader } from "./accounts/sessions.js";
 import type { Db } from "./db/client.js";
 import { accountRoutes } from "./modules/accounts/routes.js";
@@ -171,6 +171,16 @@ export const buildApp = async ({
     if (hasZodFastifySchemaValidationErrors(error)) {
       return reply.status(400).send(errorBody("invalid_request", error.message));
     }
+    // Postgres errors (drizzle wraps them: the original is the cause).
+    const cause = (error as { cause?: unknown }).cause;
+    const pgCode = (cause && typeof cause === "object" && "code" in cause ? cause.code : undefined) ?? (error as { code?: unknown }).code;
+    // A date Postgres can't hold (year 0000 passes the ISO date check): the request's fault.
+    if (pgCode === "22008") return reply.status(400).send(errorBody("invalid_date", "A date in the request is out of range"));
+    // Overloaded: a query hit the statement timeout, or no connection came free in time.
+    if (pgCode === "57014" || /timeout exceeded when trying to connect/i.test(String((cause as Error | undefined)?.message ?? error.message))) {
+      request.log.warn({ err: error }, "Database busy");
+      return reply.status(503).header("Retry-After", "5").send(errorBody("busy", "The server is busy; try again shortly"));
+    }
     const status = error.statusCode ?? 500;
     if (status === 429) {
       return reply.status(429).send(errorBody("rate_limited", "Too many requests"));
@@ -196,7 +206,7 @@ export const buildApp = async ({
     crossOriginResourcePolicy: { policy: "cross-origin" },
   });
   await app.register(cookie);
-  // The logged-in reader, before the rate limits (they count per account).
+  // The logged-in reader, before the rate limits (those on what readers do count per account).
   app.decorateRequest("reader", null);
   app.decorate("participant", participantFor(loginRequired));
   app.addHook("onRequest", async (request, reply) => {
@@ -220,7 +230,7 @@ export const buildApp = async ({
   await app.register(rateLimit, {
     max: 300,
     timeWindow: "1 minute",
-    keyGenerator: limitKey,
+    keyGenerator: (request) => request.ip,
     allowList: (request) => fromFrontend.has(request.raw),
   });
   await app.register(swagger, {
@@ -246,7 +256,12 @@ export const buildApp = async ({
     },
   );
 
-  typed.get("/health", { schema: { hide: true } }, async (request, reply) => {
+  // Render's health check: whether this process answers. It doesn't ask the database: when the
+  // connections are all busy, a check that waits for one fails, Render restarts the API, and the
+  // restart (with every request it had in flight lost) makes things worse, not better.
+  // GET /health?db=1 also runs `select 1`, for checking the database by hand.
+  typed.get("/health", { schema: { hide: true, querystring: z.object({ db: z.literal("1").optional() }) } }, async (request, reply) => {
+    if (!request.query.db) return { status: "ok" };
     try {
       await db.execute(sql`select 1`);
       return { status: "ok" };
@@ -282,7 +297,7 @@ export const buildApp = async ({
       await api.register(publishRoutes(db, publishKeys, { apiUrl: publicApiUrl, revalidate }));
       await api.register(agendaRoutes(db));
       await api.register(feedbackRoutes({ db, verifyRecaptcha, mailer, siteUrl: newsletter?.siteUrl, limitPerHour: feedbackLimitPerHour }));
-      await api.register(seoRoutes(db));
+      await api.register(seoRoutes(db, { cacheMs: warmCaches ? 10 * 60_000 : 0 }));
       await api.register(placeRoutes(db));
       await api.register(localOfficialRoutes(db));
       await api.register(podcastRoutes(db));

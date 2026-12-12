@@ -64,11 +64,12 @@ try {
       .values({ year: file.year, sourceModified: file.modified, contracts: stats.imported })
       .onConflictDoUpdate({
         target: contractImports.year,
-        set: { sourceModified: file.modified, contracts: stats.imported, importedAt: new Date() },
+        // importedAt is the API cache's version: moved only when a contract changed.
+        set: { sourceModified: file.modified, contracts: stats.imported, ...(stats.changed > 0 && { importedAt: new Date() }) },
       });
     // The zip as downloaded, in the import log (src/sources/importLog.ts).
     if (downloaded.file) await recordImport(db, { source: "contracts", dataset: String(file.year), file: downloaded.file, records: stats.imported });
-    imported.push(file.year);
+    if (stats.changed > 0) imported.push(file.year);
     console.log(JSON.stringify({ year: file.year, ...stats, seconds: Math.round((Date.now() - started) / 1000) }));
   }
 
@@ -80,6 +81,8 @@ try {
     // totals cached while this ran are recomputed with the new ones.
     if (imported.length > 0) await db.update(contractImports).set({ importedAt: new Date() }).where(inArray(contractImports.year, imported));
     console.log(JSON.stringify({ partyStats: rows, seconds: Math.round((Date.now() - started) / 1000) }));
+    // Fresh statistics for the planner after a bulk write (autovacuum may take hours to get there).
+    await db.execute(sql`analyze contracts, contract_parties, contract_party_stats`);
   }
 } catch (error) {
   console.error(error);

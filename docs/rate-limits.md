@@ -2,8 +2,11 @@
 
 ## The limits
 
-Every limit counts per logged-in account, or per reader IP for anonymous requests, per minute
-unless said otherwise. Past it, the API answers 429 `{ "error": { "code": "rate_limited" } }`.
+Limits count per reader IP, per minute unless said otherwise. The ones on what a logged-in reader
+does (comments, forum posts, votes, reports, changing their email, newsletter, username or
+password) count per account instead. Signing up and logging in always count per IP: counted per
+account, every new account would have brought a fresh allowance. Past a limit, the API answers
+429 `{ "error": { "code": "rate_limited" } }`.
 
 | What | Limit |
 |---|---|
@@ -12,7 +15,7 @@ unless said otherwise. Past it, the API answers 429 `{ "error": { "code": "rate_
 | Forum votes | 30 a minute |
 | Reports | 10 a minute |
 | Feedback form | 10 an hour |
-| Admin login | 5 a minute |
+| Admin login | 5 a minute (plus 5 failures for one email lock it for 15 minutes) |
 | Reader sign-up (`/auth/register`) | 3 an hour |
 | Reader login, password change, account deletion | 5 a minute (plus 10 failures for one username lock it for up to 15 minutes) |
 
@@ -21,6 +24,17 @@ Anonymous posts also need a reCAPTCHA token; a logged-in reader's account replac
 
 The reader's IP comes from Cloudflare's `True-Client-IP` (Render sits behind Cloudflare), which
 clients can't forge. A client-sent `X-Forwarded-For` is ignored.
+
+## When the server is busy: 503 `busy`
+
+Under heavy load the API answers 503 `{ "error": { "code": "busy" } }` with `Retry-After: 5`, in
+three cases:
+- too many of the heavy contracts reads at once (see `docs/contracts-api.md`, "Performance");
+- a query ran past 15 s;
+- no database connection came free within 10 s.
+
+It means "try again in a moment", never "there's nothing". Don't cache a page built from it.
+Leave out the section that failed, or retry once after a second.
 
 ## The frontend's server: send the reader's IP
 

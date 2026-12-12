@@ -198,7 +198,7 @@ describe("syncing a Budget", () => {
     const brokenFolder = (async (input: string | URL | Request) =>
       String(input).includes("DAOE.aspx?t=17") ? new Response("busy", { status: 503 }) : site(() => text)(input)) as typeof fetch;
     expect(await syncBudget(db, { legislatures: ["XVII"], fetchFn: brokenFolder, retryDelaysMs: [0] })).toEqual({
-      results: [], warnings: ["XVII folder: HTTP 503 for https://www.parlamento.pt/Cidadania/Paginas/DAOE.aspx?t=17&Path=b"],
+      results: [], failed: [], warnings: ["XVII folder: HTTP 503 for https://www.parlamento.pt/Cidadania/Paginas/DAOE.aspx?t=17&Path=b"],
     });
   });
 
@@ -246,6 +246,10 @@ describe("the Budget API", () => {
     const both = (await get("/budget/proposals?q=10C")).json();
     expect(both.items.map((p: { year: number; number: string }) => [p.year, p.number]).slice(0, 2)).toEqual([[2027, "10C"], [2026, "10C"]]);
 
+    // A date Postgres can't hold (year 0000 passes the ISO check) is the request's fault, not a 500.
+    const outOfRange = await get("/budget/2026/proposals?votedFrom=0000-01-01");
+    expect(outOfRange.statusCode).toBe(400);
+    expect(outOfRange.json().error.code).toBe("invalid_date");
     const words = (await get("/budget/proposals?q=habitacao&limit=1")).json();
     expect(words.total).toBe(2);
     expect(words.items.map((p: { year: number; number: string }) => [p.year, p.number])).toEqual([[2027, "10C"]]);

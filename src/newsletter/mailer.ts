@@ -22,7 +22,9 @@ export const createMailer = (smtpUrl: string, from: string, log: (text: string) 
   if (smtpUrl === "log") {
     return async (message) => log(`[mail] to ${message.to}: ${message.subject}\n${message.text}`);
   }
-  const transport = nodemailer.createTransport(smtpUrl);
+  // A slow mail server mustn't hold requests (sign-up, password reset) for minutes: nodemailer's
+  // own defaults are 2 minutes to connect and 10 of silence.
+  const transport = nodemailer.createTransport({ url: smtpUrl, connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 20_000 });
   return async (message) => {
     await transport.sendMail({ from, ...message });
   };

@@ -1,3 +1,4 @@
+import { limitKey } from "../../accounts/participant.js";
 import { and, desc, eq, inArray, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from "fastify-type-provider-zod";
 import { lisbonDay } from "../../agenda/time.js";
@@ -461,7 +462,7 @@ export const articleRoutes =
       beacon.post(
         "/articles/:id/view",
         {
-          config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+          config: { rateLimit: { max: 60, timeWindow: "1 minute", keyGenerator: limitKey } },
           schema: {
             tags: ["articles"],
             summary: "Count a read of an article's page (once per reader per article per day; no reader data is kept)",
@@ -573,7 +574,7 @@ export const articleRoutes =
     app.post(
       "/articles/:id/vote",
       {
-        config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+        config: { rateLimit: { max: 30, timeWindow: "1 minute", keyGenerator: limitKey } },
         schema: {
           tags: ["articles"],
           summary: "Vote a news article up (1) or down (-1), or remove the vote (0). One vote per reader; voting again replaces it",

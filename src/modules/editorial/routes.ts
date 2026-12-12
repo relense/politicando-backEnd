@@ -1,3 +1,4 @@
+import { limitKey } from "../../accounts/participant.js";
 import { createHash } from "node:crypto";
 import { and, arrayContains, count, countDistinct, desc, eq, like, or, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from "fastify-type-provider-zod";
@@ -231,7 +232,7 @@ export const editorialRoutes =
     app.post(
       "/editorial/:slug/vote",
       {
-        config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+        config: { rateLimit: { max: 30, timeWindow: "1 minute", keyGenerator: limitKey } },
         schema: {
           tags: ["editorial"],
           summary: 'Mark a post "Importa" (1) or take the mark back (0). One per reader',
@@ -284,7 +285,7 @@ export const editorialRoutes =
       beacon.post(
         "/editorial/:slug/view",
         {
-          config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+          config: { rateLimit: { max: 60, timeWindow: "1 minute", keyGenerator: limitKey } },
           schema: {
             tags: ["editorial"],
             summary: "Count a read of a post (once per reader per post per day; no reader data is kept)",

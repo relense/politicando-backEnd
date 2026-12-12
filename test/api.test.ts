@@ -467,6 +467,8 @@ describe("platform", () => {
   it("reports health", async () => {
     const response = await app.inject({ method: "GET", url: "/health" });
     expect(response.statusCode).toBe(200);
+    // ?db=1 also asks the database.
+    expect((await app.inject({ method: "GET", url: "/health?db=1" })).json()).toEqual({ status: "ok" });
   });
 
   it("only allows configured CORS origins", async () => {

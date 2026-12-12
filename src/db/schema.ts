@@ -782,7 +782,11 @@ export const electionTurnout = pgTable(
     /** Seats at stake here (AR círculo, câmara...), when the place elects them. */
     totalMandates: integer("total_mandates"),
   },
-  (table) => [primaryKey({ columns: [table.electionId, table.organ, table.placeKey] })],
+  (table) => [
+    primaryKey({ columns: [table.electionId, table.organ, table.placeKey] }),
+    // A place's elections (GET /places/:key): the key above starts with the election.
+    index("election_turnout_place_idx").on(table.placeKey),
+  ],
 );
 
 /** Votes for one list (party, coalition, citizens' group or presidential candidate) in one place. */
@@ -903,7 +907,10 @@ export const contracts = pgTable(
     invited: smallint(),
     documentsUrl: text("documents_url"),
     status: text(),
+    /** When its record last changed here (not when the weekly import last saw it). */
     importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
+    /** A hash of the record as parsed, parties included: the weekly import rewrites only what changed. */
+    contentHash: text("content_hash"),
   },
   (table) => [
     index("contracts_published_idx").on(table.publishedAt.desc(), table.id.desc()),

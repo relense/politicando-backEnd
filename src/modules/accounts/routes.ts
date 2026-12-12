@@ -1,3 +1,4 @@
+import { limitKey } from "../../accounts/participant.js";
 import { RESERVED, looksLikeTeam } from "../../accounts/reserved.js";
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -282,24 +283,27 @@ export const accountRoutes =
     };
 
     const state = async (userId: number): Promise<z.infer<typeof stateSchema>> => {
-      const [saves, hidden, mutes, reads, aVotes, eVotes, sVotes, likes, fVotes, pVotes] = await Promise.all([
-        db.select({ kind: userSaves.kind, id: userSaves.targetId }).from(userSaves).where(eq(userSaves.userId, userId)).orderBy(desc(userSaves.createdAt)),
-        db.select({ id: userHidden.articleId }).from(userHidden).where(eq(userHidden.userId, userId)).orderBy(desc(userHidden.createdAt)),
-        db.select({ kind: userMutes.kind, value: userMutes.value }).from(userMutes).where(eq(userMutes.userId, userId)).orderBy(desc(userMutes.createdAt)),
-        db.select({ id: userReads.storyId }).from(userReads).where(eq(userReads.userId, userId)).orderBy(desc(userReads.createdAt)),
-        db.select({ id: articleVotes.articleId, value: articleVotes.value }).from(articleVotes).where(eq(articleVotes.userId, userId)),
-        db
-          .select({ slug: editorialPosts.slug })
-          .from(editorialVotes)
-          .innerJoin(editorialPosts, eq(editorialPosts.id, editorialVotes.postId))
-          .where(eq(editorialVotes.userId, userId)),
-        db.select({ id: storyVotes.storyId }).from(storyVotes).where(eq(storyVotes.userId, userId)),
-        db.select({ id: commentLikes.commentId }).from(commentLikes).where(eq(commentLikes.userId, userId)),
-        // The reader's own votes only: one carried from a duplicate isn't shown on the original, so
-        // they can still vote there themselves (which makes it theirs, kept if the duplicate is unmarked).
-        db.select({ id: forumVotes.threadId }).from(forumVotes).where(and(eq(forumVotes.userId, userId), isNull(forumVotes.fromThreadId))),
-        db.select({ id: forumPostVotes.postId }).from(forumPostVotes).where(eq(forumPostVotes.userId, userId)),
-      ]);
+      const [saves, hidden, mutes, reads, aVotes, eVotes, sVotes, likes, fVotes, pVotes] = await db.transaction(async (tx) =>
+        // One connection for all ten (they run one after another on it): in parallel they'd take the whole pool.
+        Promise.all([
+          tx.select({ kind: userSaves.kind, id: userSaves.targetId }).from(userSaves).where(eq(userSaves.userId, userId)).orderBy(desc(userSaves.createdAt)),
+          tx.select({ id: userHidden.articleId }).from(userHidden).where(eq(userHidden.userId, userId)).orderBy(desc(userHidden.createdAt)),
+          tx.select({ kind: userMutes.kind, value: userMutes.value }).from(userMutes).where(eq(userMutes.userId, userId)).orderBy(desc(userMutes.createdAt)),
+          tx.select({ id: userReads.storyId }).from(userReads).where(eq(userReads.userId, userId)).orderBy(desc(userReads.createdAt)),
+          tx.select({ id: articleVotes.articleId, value: articleVotes.value }).from(articleVotes).where(eq(articleVotes.userId, userId)),
+          tx
+            .select({ slug: editorialPosts.slug })
+            .from(editorialVotes)
+            .innerJoin(editorialPosts, eq(editorialPosts.id, editorialVotes.postId))
+            .where(eq(editorialVotes.userId, userId)),
+          tx.select({ id: storyVotes.storyId }).from(storyVotes).where(eq(storyVotes.userId, userId)),
+          tx.select({ id: commentLikes.commentId }).from(commentLikes).where(eq(commentLikes.userId, userId)),
+          // The reader's own votes only: one carried from a duplicate isn't shown on the original, so
+          // they can still vote there themselves (which makes it theirs, kept if the duplicate is unmarked).
+          tx.select({ id: forumVotes.threadId }).from(forumVotes).where(and(eq(forumVotes.userId, userId), isNull(forumVotes.fromThreadId))),
+          tx.select({ id: forumPostVotes.postId }).from(forumPostVotes).where(eq(forumPostVotes.userId, userId)),
+        ]),
+      );
       const vote = (v: number) => (v > 0 ? 1 : -1) as 1 | -1;
       return {
         saved: Object.fromEntries(SAVE_KINDS.map((kind) => [SAVED_LISTS[kind], saves.filter((s) => s.kind === kind).map((s) => s.id)])) as z.infer<typeof stateSchema>["saved"],
@@ -632,8 +636,10 @@ export const accountRoutes =
         if (user && (last === undefined || Date.now() - last > RESET_EVERY_MINUTES * 60_000)) {
           if (lastReset.size > 10_000) lastReset.clear();
           lastReset.set(user.id, Date.now());
-          try {
-            await settings.mailer({
+          // Not awaited: the answer comes as fast whether or not the address has an account, and a
+          // failure mustn't tell either.
+          void settings
+            .mailer({
               to: email,
               subject: "Recuperar a tua conta no Politicando",
               ...renderEmail(
@@ -649,11 +655,8 @@ export const accountRoutes =
                 },
                 settings.siteUrl,
               ),
-            });
-          } catch (error) {
-            // Same answer either way: a failure here mustn't tell that the address has an account.
-            request.log.error(error, "Password reset email failed");
-          }
+            })
+            .catch((error: unknown) => request.log.error(error, "Password reset email failed"));
         }
         return reply.status(202).send({ status: "sent" as const });
       },
@@ -705,7 +708,7 @@ export const accountRoutes =
     app.put(
       "/me/email",
       {
-        config: { rateLimit: { max: 5, timeWindow: "1 hour" } },
+        config: { rateLimit: { max: 5, timeWindow: "1 hour", keyGenerator: limitKey } },
         schema: {
           tags: ["accounts"],
           summary: "Add or change the account's email: stored unconfirmed and a confirmation link is emailed",
@@ -775,7 +778,7 @@ export const accountRoutes =
     app.put(
       "/me/newsletter",
       {
-        config: { rateLimit: { max: 10, timeWindow: "1 hour" } },
+        config: { rateLimit: { max: 10, timeWindow: "1 hour", keyGenerator: limitKey } },
         schema: {
           tags: ["accounts"],
           summary: "The profile's newsletter switch, on: subscribes the account's email",
@@ -832,7 +835,7 @@ export const accountRoutes =
     app.patch(
       "/me/username",
       {
-        config: { rateLimit: { max: loginLimitPerMinute, timeWindow: "1 minute" } },
+        config: { rateLimit: { max: loginLimitPerMinute, timeWindow: "1 minute", keyGenerator: limitKey } },
         schema: {
           tags: ["accounts"],
           summary: "Change the public username (accounts made with Google start with a random one)",
@@ -860,7 +863,7 @@ export const accountRoutes =
     app.put(
       "/me/password",
       {
-        config: { rateLimit: { max: loginLimitPerMinute, timeWindow: "1 minute" } },
+        config: { rateLimit: { max: loginLimitPerMinute, timeWindow: "1 minute", keyGenerator: limitKey } },
         schema: {
           tags: ["accounts"],
           summary: "Change the password (or set one, for an account made with Google); every other session is logged out",
@@ -1007,37 +1010,40 @@ export const accountRoutes =
       async (request) => {
         const { id: userId } = requireReader(request);
         const saved = (kind: SaveKind) => and(eq(userSaves.userId, userId), eq(userSaves.kind, kind));
-        const [posts, ownComments, threads, replies] = await Promise.all([
-          db
-            .select({ savedAt: userSaves.createdAt, id: editorialPosts.id, slug: editorialPosts.slug, kind: editorialPosts.kind, title: editorialPosts.title, subtitle: editorialPosts.subtitle, coverImageUrl: editorialPosts.coverImageUrl, publishedAt: editorialPosts.publishedAt })
-            .from(userSaves)
-            .innerJoin(editorialPosts, and(eq(editorialPosts.id, userSaves.targetId), eq(editorialPosts.status, "published")))
-            .where(saved("editorial"))
-            .orderBy(desc(userSaves.createdAt)),
-          db
-            .select({ savedAt: userSaves.createdAt, id: comments.id, body: comments.body, username: comments.username, likes: comments.likes, createdAt: comments.createdAt, articleId: comments.articleId, storyId: comments.storyId, postSlug: editorialPosts.slug })
-            .from(userSaves)
-            .innerJoin(comments, and(eq(comments.id, userSaves.targetId), sql`${comments.hiddenAt} is null`))
-            .leftJoin(editorialPosts, eq(editorialPosts.id, comments.editorialPostId))
-            // Only while what it's on is still up: a hidden article, an empty story, an unpublished post.
-            .where(and(saved("comment"), sql`(${comments.articleId} is null or exists (select 1 from articles a where a.id = ${comments.articleId} and a.hidden_at is null))
-              and (${comments.storyId} is null or exists (select 1 from articles a where a.story_id = ${comments.storyId} and a.hidden_at is null))
-              and (${comments.editorialPostId} is null or ${editorialPosts.status} = 'published')`))
-            .orderBy(desc(userSaves.createdAt)),
-          db
-            .select({ savedAt: userSaves.createdAt, id: forumThreads.id, board: forumThreads.board, title: forumThreads.title, nickname: forumThreads.nickname, score: forumThreads.score, replyCount: forumThreads.replyCount, createdAt: forumThreads.createdAt })
-            .from(userSaves)
-            .innerJoin(forumThreads, and(eq(forumThreads.id, userSaves.targetId), sql`${forumThreads.hiddenAt} is null`))
-            .where(saved("thread"))
-            .orderBy(desc(userSaves.createdAt)),
-          db
-            .select({ savedAt: userSaves.createdAt, id: forumPosts.id, threadId: forumPosts.threadId, threadTitle: forumThreads.title, board: forumThreads.board, body: forumPosts.body, nickname: forumPosts.nickname, createdAt: forumPosts.createdAt })
-            .from(userSaves)
-            .innerJoin(forumPosts, and(eq(forumPosts.id, userSaves.targetId), sql`${forumPosts.hiddenAt} is null`))
-            .innerJoin(forumThreads, and(eq(forumThreads.id, forumPosts.threadId), sql`${forumThreads.hiddenAt} is null`))
-            .where(saved("reply"))
-            .orderBy(desc(userSaves.createdAt)),
-        ]);
+        const [posts, ownComments, threads, replies] = await db.transaction(async (tx) =>
+          // One connection, not four of the pool.
+          Promise.all([
+            tx
+              .select({ savedAt: userSaves.createdAt, id: editorialPosts.id, slug: editorialPosts.slug, kind: editorialPosts.kind, title: editorialPosts.title, subtitle: editorialPosts.subtitle, coverImageUrl: editorialPosts.coverImageUrl, publishedAt: editorialPosts.publishedAt })
+              .from(userSaves)
+              .innerJoin(editorialPosts, and(eq(editorialPosts.id, userSaves.targetId), eq(editorialPosts.status, "published")))
+              .where(saved("editorial"))
+              .orderBy(desc(userSaves.createdAt)),
+            tx
+              .select({ savedAt: userSaves.createdAt, id: comments.id, body: comments.body, username: comments.username, likes: comments.likes, createdAt: comments.createdAt, articleId: comments.articleId, storyId: comments.storyId, postSlug: editorialPosts.slug })
+              .from(userSaves)
+              .innerJoin(comments, and(eq(comments.id, userSaves.targetId), sql`${comments.hiddenAt} is null`))
+              .leftJoin(editorialPosts, eq(editorialPosts.id, comments.editorialPostId))
+              // Only while what it's on is still up: a hidden article, an empty story, an unpublished post.
+              .where(and(saved("comment"), sql`(${comments.articleId} is null or exists (select 1 from articles a where a.id = ${comments.articleId} and a.hidden_at is null))
+                and (${comments.storyId} is null or exists (select 1 from articles a where a.story_id = ${comments.storyId} and a.hidden_at is null))
+                and (${comments.editorialPostId} is null or ${editorialPosts.status} = 'published')`))
+              .orderBy(desc(userSaves.createdAt)),
+            tx
+              .select({ savedAt: userSaves.createdAt, id: forumThreads.id, board: forumThreads.board, title: forumThreads.title, nickname: forumThreads.nickname, score: forumThreads.score, replyCount: forumThreads.replyCount, createdAt: forumThreads.createdAt })
+              .from(userSaves)
+              .innerJoin(forumThreads, and(eq(forumThreads.id, userSaves.targetId), sql`${forumThreads.hiddenAt} is null`))
+              .where(saved("thread"))
+              .orderBy(desc(userSaves.createdAt)),
+            tx
+              .select({ savedAt: userSaves.createdAt, id: forumPosts.id, threadId: forumPosts.threadId, threadTitle: forumThreads.title, board: forumThreads.board, body: forumPosts.body, nickname: forumPosts.nickname, createdAt: forumPosts.createdAt })
+              .from(userSaves)
+              .innerJoin(forumPosts, and(eq(forumPosts.id, userSaves.targetId), sql`${forumPosts.hiddenAt} is null`))
+              .innerJoin(forumThreads, and(eq(forumThreads.id, forumPosts.threadId), sql`${forumThreads.hiddenAt} is null`))
+              .where(saved("reply"))
+              .orderBy(desc(userSaves.createdAt)),
+          ]),
+        );
         const iso = <T extends { savedAt: Date; createdAt?: Date; publishedAt?: Date | null }>(r: T) => ({
           ...r,
           savedAt: r.savedAt.toISOString(),

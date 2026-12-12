@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { inArray } from "drizzle-orm";
+import { inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { contractParties, contracts, places } from "../db/schema.js";
 import { overwriteAll } from "../db/upsert.js";
@@ -20,13 +21,20 @@ const BATCH = 500;
 export interface ContractStats {
   read: number;
   imported: number;
+  /** Of those, new or different from what was stored (the rest were left untouched). */
+  changed: number;
   /** Records without an id, a real publication date, price, object or procedure. */
   invalid: number;
   /** Contracts with places in Portugal we could not match to a municipality or district. */
   unplaced: number;
 }
 
-/** Stores contracts from a stream of BASE records, replacing any already stored with the same id. */
+/**
+ * Stores contracts from a stream of BASE records, replacing any already stored with the same id.
+ * BASE regenerates its yearly files every week with mostly the same records: a contract whose
+ * record didn't change (same content hash) isn't rewritten, nor are its parties. Rewriting them
+ * all weekly cost the database gigabytes of dead rows and index churn.
+ */
 export const importContracts = async (
   db: Db,
   records: AsyncIterable<unknown>,
@@ -35,7 +43,7 @@ export const importContracts = async (
   const match = placeMatcher(
     await db.select({ key: places.key, name: places.name, level: places.level, parentKey: places.parentKey }).from(places),
   );
-  const stats: ContractStats = { read: 0, imported: 0, invalid: 0, unplaced: 0 };
+  const stats: ContractStats = { read: 0, imported: 0, changed: 0, invalid: 0, unplaced: 0 };
   let batch = new Map<string, ParsedContract>();
 
   const flush = async () => {
@@ -43,19 +51,29 @@ export const importContracts = async (
     const rows = [...batch.values()];
     batch = new Map();
     await db.transaction(async (tx) => {
-      await tx
+      const written = await tx
         .insert(contracts)
         .values(
           rows.map(({ parties, ...c }) => {
             const placeKeys = [...new Set(c.places.flatMap(match))];
             if (placeKeys.length === 0 && c.places.some((p) => /^portugal,/i.test(p))) stats.unplaced++;
-            return { ...c, placeKeys, importedAt: new Date() };
+            // The places matched too: a new municipality name rewrites the contract's keys.
+            const contentHash = createHash("sha256").update(JSON.stringify([c, parties, placeKeys])).digest("base64url");
+            return { ...c, placeKeys, contentHash, importedAt: new Date() };
           }),
         )
-        .onConflictDoUpdate({ target: contracts.id, set: overwriteAll(contracts) });
-      const ids = rows.map((r) => r.id);
+        .onConflictDoUpdate({
+          target: contracts.id,
+          set: overwriteAll(contracts),
+          setWhere: sql`${contracts.contentHash} is distinct from excluded.content_hash`,
+        })
+        .returning({ id: contracts.id });
+      const ids = written.map((r) => r.id);
+      stats.changed += ids.length;
+      if (ids.length === 0) return;
+      const changed = new Set(ids);
       await tx.delete(contractParties).where(inArray(contractParties.contractId, ids));
-      const parties = rows.flatMap((r) => r.parties.map((p) => ({ ...p, contractId: r.id })));
+      const parties = rows.filter((r) => changed.has(r.id)).flatMap((r) => r.parties.map((p) => ({ ...p, contractId: r.id })));
       for (let i = 0; i < parties.length; i += 2_000) await tx.insert(contractParties).values(parties.slice(i, i + 2_000));
     });
     stats.imported += rows.length;

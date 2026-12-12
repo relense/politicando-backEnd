@@ -1,3 +1,4 @@
+import { limitKey } from "../../accounts/participant.js";
 import { looksLikeTeam } from "../../accounts/reserved.js";
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import type { FastifyBaseLogger, FastifyRequest } from "fastify";
@@ -356,7 +357,7 @@ export const forumRoutes =
       },
     );
 
-    const posting = { config: { rateLimit: { max: createLimitPerMinute, timeWindow: "1 minute" } } };
+    const posting = { config: { rateLimit: { max: createLimitPerMinute, timeWindow: "1 minute", keyGenerator: limitKey } } };
 
     app.post(
       "/forums/:board/threads",
@@ -505,7 +506,7 @@ export const forumRoutes =
     app.post(
       "/forums/threads/:id/vote",
       {
-        config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+        config: { rateLimit: { max: 30, timeWindow: "1 minute", keyGenerator: limitKey } },
         schema: {
           tags: ["forums"],
           summary: "Upvote a thread. Once per reader: voting again returns the same score",
@@ -594,7 +595,7 @@ export const forumRoutes =
     app.post(
       "/forums/posts/:id/vote",
       {
-        config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+        config: { rateLimit: { max: 30, timeWindow: "1 minute", keyGenerator: limitKey } },
         schema: {
           tags: ["forums"],
           summary: "Vote for a reply on the ideas board. Needs an account; once per reader, no undo",
@@ -626,7 +627,7 @@ export const forumRoutes =
     app.post(
       "/reports",
       {
-        config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+        config: { rateLimit: { max: 10, timeWindow: "1 minute", keyGenerator: limitKey } },
         schema: {
           tags: ["forums"],
           summary: "Report a thread, reply, comment or news article to the moderators",
