@@ -4,7 +4,7 @@ import { articleParties, articles, parties } from "../src/db/schema.js";
 import { seedParties } from "../src/db/seed.js";
 import { testDatabaseUrl } from "./globalSetup.js";
 
-export const createTestDb = () => createDb(testDatabaseUrl());
+export const createTestDb = () => createDb(testDatabaseUrl(), { max: 10 });
 
 export const resetDb = async (db: Db) => {
   await db.execute(

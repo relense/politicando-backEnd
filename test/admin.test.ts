@@ -46,6 +46,14 @@ describe("passwords", () => {
 });
 
 describe("signing in", () => {
+  it("locks an account after 5 wrong passwords, whatever the IP", async () => {
+    await addAdmin("lock@example.pt", "admin");
+    for (let i = 0; i < 5; i++) expect((await login("lock@example.pt", "nope")).response.statusCode).toBe(401);
+    const locked = await login("lock@example.pt");
+    expect(locked.response.statusCode).toBe(429);
+    expect(locked.response.json().error.code).toBe("too_many_attempts");
+  });
+
   it("sets an httpOnly, strict, admin-scoped cookie and knows who you are", async () => {
     await addAdmin("ana@example.pt", "admin");
     const { response, cookie, raw } = await login("ANA@example.pt");

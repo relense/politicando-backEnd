@@ -50,5 +50,9 @@ export const participantFor =
     return { key: request.ip, userId: null, username: null };
   };
 
-/** Rate limits count per account when logged in, per IP otherwise. */
+/**
+ * Per account when logged in, per IP otherwise: for the limits on what readers do (comment, vote,
+ * post), set per route. Everything else, the global limit and logging in or signing up included,
+ * counts per IP: keyed by account, every new account would bring a fresh allowance.
+ */
 export const limitKey = (request: FastifyRequest) => (request.reader ? `u:${request.reader.id}` : request.ip);

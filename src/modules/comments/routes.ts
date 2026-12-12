@@ -1,3 +1,4 @@
+import { limitKey } from "../../accounts/participant.js";
 import { looksLikeTeam } from "../../accounts/reserved.js";
 import { resolveStoryId, withStory } from "../../stories/merge.js";
 import { and, asc, eq, isNull, or, sql, type SQL } from "drizzle-orm";
@@ -215,7 +216,7 @@ export const commentRoutes =
       };
     };
 
-    const posting = { config: { rateLimit: { max: createLimitPerMinute, timeWindow: "1 minute" } } };
+    const posting = { config: { rateLimit: { max: createLimitPerMinute, timeWindow: "1 minute", keyGenerator: limitKey } } };
 
     const storyParams = z.object({ id: z.coerce.number().int().positive().max(2_147_483_647) });
 
@@ -256,7 +257,7 @@ export const commentRoutes =
     app.post(
       "/comments/:id/like",
       {
-        config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+        config: { rateLimit: { max: 30, timeWindow: "1 minute", keyGenerator: limitKey } },
         schema: {
           tags: ["comments"],
           summary: "Like a comment (1) or take the like back (0). One like per reader",

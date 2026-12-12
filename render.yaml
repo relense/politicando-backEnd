@@ -194,13 +194,14 @@ services:
       - key: PARLIAMENT_LEGISLATURE
         value: XVII
 
-  # BASE regenerates its yearly files weekly.
+  # BASE regenerates its yearly files weekly. Sunday 03:00 UTC: the heaviest job there is, run
+  # when no reader is around and no other job is running (Monday 06:00 met the morning's jobs).
   - type: cron
     name: politicando-contracts
     runtime: docker
     region: frankfurt
     plan: starter
-    schedule: "0 6 * * 1"
+    schedule: "0 3 * * 0"
     dockerCommand: node dist/jobs/importContracts.js
     envVars:
       - key: DATABASE_URL

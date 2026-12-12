@@ -26,15 +26,32 @@ export interface PartyStats {
 const euros = (column: SQL) => sql`round(coalesce(sum(${column}), 0)::numeric, 2)::float8`;
 const DIRECT = sql`('direct_award', 'direct_award_simplified')`;
 
+// Everyone's at once: contracts with several suppliers found in one pass (a subquery per row
+// read contract_parties 1.4 million times). One party's: its few contracts, one lookup each.
 const statsQuery = (onlyNif?: string) => sql`
-  with pc as materialized (
+  with ${
+    onlyNif === undefined
+      ? sql`consortia as materialized (
+    select contract_id from contract_parties where role = 'supplier' group by contract_id having count(*) > 1
+  ),
+  pc as materialized (
+    select p.nif, p.role, c.price, c.procedure_kind,
+      extract(year from coalesce(c.signed_at, c.published_at))::int as year,
+      left(c.cpv, 2) as division,
+      k.contract_id is not null as consortium
+    from contract_parties p join contracts c on c.id = p.contract_id
+    left join consortia k on k.contract_id = c.id
+    where p.nif <> ''
+  ),`
+      : sql`pc as materialized (
     select p.nif, p.role, c.price, c.procedure_kind,
       extract(year from coalesce(c.signed_at, c.published_at))::int as year,
       left(c.cpv, 2) as division,
       (select count(*) from contract_parties s where s.contract_id = c.id and s.role = 'supplier') > 1 as consortium
     from contract_parties p join contracts c on c.id = p.contract_id
-    where p.nif <> '' ${onlyNif === undefined ? sql`` : sql`and p.nif = ${onlyNif}`}
-  ),
+    where p.nif = ${onlyNif}
+  ),`
+  }
   totals as (
     select nif, role, count(*)::int as count, ${euros(sql`price`)} as total,
       (count(*) filter (where procedure_kind in ${DIRECT}))::int as direct_awards,
@@ -95,6 +112,8 @@ const fromRow = (r: Row): PartyStats => ({
 export const refreshPartyStats = async (db: Db) => {
   let rows = 0;
   await db.transaction(async (tx) => {
+    // Its sorts and hashes cover millions of rows: in memory rather than temp files, for this one transaction.
+    await tx.execute(sql`set local work_mem = '64MB'`);
     await tx.execute(sql`delete from contract_party_stats`);
     const inserted = await tx.execute(sql`
       insert into contract_party_stats (nif, role, count, total, direct_awards, direct_award_total, by_procedure, by_year, by_cpv,

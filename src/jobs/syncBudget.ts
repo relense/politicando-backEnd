@@ -57,11 +57,12 @@ try {
     // voting scripts and the summaries don't depend on them. The run still fails (results is empty).
     let results: Awaited<ReturnType<typeof syncBudget>>["results"] = [];
     let warnings: string[] = [];
+    let failed: string[] = [];
     // parlamento.pt not listing the folder, even after waiting, is an outage on their side: the
     // run is skipped, not failed, and the next hourly run tries again (as the parliament sync does).
     let sourceDown = false;
     try {
-      ({ results, warnings } = await syncBudget(db, { legislatures: args.includes("--all") ? "all" : [legislature ?? config.PARLIAMENT_LEGISLATURE] }));
+      ({ results, warnings, failed } = await syncBudget(db, { legislatures: args.includes("--all") ? "all" : [legislature ?? config.PARLIAMENT_LEGISLATURE] }));
     } catch (error) {
       sourceDown = isSourceOutage(error);
       const message = error instanceof Error ? error.message : String(error);
@@ -70,6 +71,7 @@ try {
     }
     for (const result of results) console.log(JSON.stringify(result));
     for (const warning of warnings) console.error(`Budget: ${warning}`);
+    for (const failure of failed) console.error(`Budget, not stored: ${failure}`);
     // New votes on proposals readers follow go to their inbox. Best effort: never fails the sync.
     if (results.some((r) => r.changed)) {
       try {
@@ -113,7 +115,7 @@ try {
       process.exitCode = 1;
     }
     if (results.some((r) => r.changed) || bills > 0 || enriched || scheduled) await createRevalidator()(["budget"]);
-    if (results.length === 0 && !sourceDown) process.exitCode = 1;
+    if ((results.length === 0 && !sourceDown) || failed.length > 0) process.exitCode = 1;
   }
 } catch (error) {
   console.error("Budget sync failed:", error);
