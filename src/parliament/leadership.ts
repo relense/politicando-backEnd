@@ -138,16 +138,21 @@ export const parseLeadership = (data: unknown): Map<number, Leadership> => {
   );
 };
 
-/** Importance used to order a party's deputies from the front row back. */
+/**
+ * The stored importance plus party leadership, read from the curated list now: who sits in
+ * front follows a change to src/parties/leaders.ts on the next deploy (src/parliament/reseat.ts).
+ */
+export const seatingImportance = (deputyId: number, stored: number) => stored + (PARTY_LEADERS[deputyId] ? WEIGHTS.partyLeader : 0);
+
+/** Importance used to order a party's deputies from the front row back, without party leadership (seatingImportance adds it). */
 export const importanceOf = (
   deputy: { id: number; situation: string; pastLegislatures: string[] },
   leadership: Map<number, Leadership>,
 ) => {
-  const leader = PARTY_LEADERS[deputy.id];
-  // Only the parliament's own positions are stored: the party leadership is added when served (currentPositions).
+  // Only the parliament's own positions are stored: the party leadership is added when served
+  // (currentPositions), and to the score when seats are estimated (seatingImportance).
   const positions = leadership.get(deputy.id)?.positions ?? [];
   const score =
-    (leader ? WEIGHTS.partyLeader : 0) +
     (leadership.get(deputy.id)?.score ?? 0) +
     Math.min(deputy.pastLegislatures.length * WEIGHTS.perPastLegislature, WEIGHTS.maxSeniority) +
     (deputy.situation === "Efetivo Temporário" ? WEIGHTS.temporarySubstitute : 0);

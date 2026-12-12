@@ -9,7 +9,7 @@ import {
   parties,
 } from "../db/schema.js";
 import { partySlugForGroup } from "./groups.js";
-import { importanceOf, parseLeadership, type Leadership } from "./leadership.js";
+import { importanceOf, parseLeadership, seatingImportance, type Leadership } from "./leadership.js";
 import type { OpenDataLoader } from "./openData.js";
 import { parseDeputies, parseInitiative, type ParsedDeputy, type ParsedInitiative } from "./parse.js";
 import { SEAT_ASSIGNMENTS } from "./seatAssignments.js";
@@ -103,7 +103,7 @@ export const syncParliament = async (
   const estimated = estimateSeats(
     parsedDeputies
       .filter((d) => d.active)
-      .map((d) => ({ id: d.id, group: d.parliamentaryGroup, name: d.name, importance: ranked.get(d.id)!.score })),
+      .map((d) => ({ id: d.id, group: d.parliamentaryGroup, name: d.name, importance: seatingImportance(d.id, ranked.get(d.id)!.score) })),
     seats,
   );
 

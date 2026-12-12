@@ -2003,3 +2003,63 @@ export const sourceImports = pgTable(
   },
   (table) => [index("source_imports_lookup_idx").on(table.source, table.dataset, table.fetchedAt.desc())],
 );
+
+/*
+ * Watching party leadership (src/parties/watch): the leader list is kept by hand in
+ * src/parties/leaders.ts, and these tables are how we notice it going stale. Nothing here
+ * changes the list: a possible change becomes a message in the admin feedback inbox, and a
+ * person updates the list after checking it.
+ */
+
+/** Each news article the model read for leadership news, once, with what it found. */
+export const leadershipArticleChecks = pgTable("leadership_article_checks", {
+  articleId: integer("article_id")
+    .primaryKey()
+    .references(() => articles.id, { onDelete: "cascade" }),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  /** The claims as the model returned them; [] when the article had none. */
+  claims: jsonb().$type<unknown[]>().notNull().default([]),
+});
+
+/**
+ * What the news says about a party's leadership: one row per party and claim (the same person
+ * elected, the same congress), however many articles report it.
+ */
+export const leadershipClaims = pgTable(
+  "leadership_claims",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    party: text().notNull(),
+    /** "elected:jorge pinto", "congress:2026-07-12": the same claim from other articles joins this row. */
+    key: text().notNull(),
+    status: text().$type<"elected" | "interim" | "resigned" | "annulled" | "candidacy" | "congress" | "rumor">().notNull(),
+    person: text(),
+    title: text(),
+    /** The day it happened or will happen (a congress), when the news says. */
+    eventDate: date("event_date"),
+    sources: jsonb().$type<{ articleId: number; url: string; title: string; source: string; publishedAt: string }[]>().notNull().default([]),
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    /** A congress: when to ask for its result to be checked. */
+    remindOn: date("remind_on"),
+    /** When it went to the admin inbox (never twice), and as which message. */
+    raisedAt: timestamp("raised_at", { withTimezone: true }),
+    feedbackId: integer("feedback_id").references(() => feedbackMessages.id, { onDelete: "set null" }),
+  },
+  (table) => [uniqueIndex("leadership_claims_key_idx").on(table.party, table.key), index("leadership_claims_remind_idx").on(table.remindOn)],
+);
+
+/** The latest check of each party's leadership against its own website, and when it was last confirmed. */
+export const partyLeadershipChecks = pgTable("party_leadership_checks", {
+  party: text().primaryKey(),
+  /** When something other than our list confirmed it: the party's site, or a news report of a re-election. */
+  verifiedAt: timestamp("verified_at", { withTimezone: true }),
+  verifiedHow: text("verified_how").$type<"site" | "news">(),
+  verifiedSource: text("verified_source"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
+  result: text().$type<"match" | "differs" | "unreadable">(),
+  /** What differed, or why the page couldn't be read. */
+  detail: text(),
+  /** The last result sent to the admin inbox, so the same difference isn't raised every month. */
+  raisedDetail: text("raised_detail"),
+});

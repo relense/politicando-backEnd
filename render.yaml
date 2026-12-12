@@ -206,3 +206,18 @@ services:
     envVars:
       - key: DATABASE_URL
         fromDatabase: { name: politicando-db, property: connectionString }
+
+  # Party leadership against each party's own site, on the 1st of each month (docs/leadership-watch.md).
+  # Possible changes go to the admin feedback inbox; the news is watched by politicando-ingest.
+  - type: cron
+    name: politicando-leaders
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    schedule: "0 5 1 * *"
+    dockerCommand: node dist/jobs/watchLeadership.js --sites
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: politicando-db, property: connectionString }
+      - key: ANTHROPIC_API_KEY
+        sync: false

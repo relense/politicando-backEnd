@@ -477,6 +477,13 @@
       "when": 1797065736262,
       "tag": "0067_election_turnout_place",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1797108876807,
+      "tag": "0068_leadership_watch",
+      "breakpoints": true
     }
   ]
 }

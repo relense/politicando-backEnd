@@ -49,6 +49,7 @@ import { followsOf } from "../../notifications/index.js";
 import { resolveStoryId, resolveStoryIds, withStory } from "../../stories/merge.js";
 import type { RecaptchaVerifier } from "../comments/recaptcha.js";
 import { errorSchema } from "../shared.js";
+import { inTurn } from "../../db/inTurn.js";
 
 /*
  * Reader accounts: a public username, a password (or a linked Google account), and an optional
@@ -284,25 +285,25 @@ export const accountRoutes =
 
     const state = async (userId: number): Promise<z.infer<typeof stateSchema>> => {
       const [saves, hidden, mutes, reads, aVotes, eVotes, sVotes, likes, fVotes, pVotes] = await db.transaction(async (tx) =>
-        // One connection for all ten (they run one after another on it): in parallel they'd take the whole pool.
-        Promise.all([
-          tx.select({ kind: userSaves.kind, id: userSaves.targetId }).from(userSaves).where(eq(userSaves.userId, userId)).orderBy(desc(userSaves.createdAt)),
-          tx.select({ id: userHidden.articleId }).from(userHidden).where(eq(userHidden.userId, userId)).orderBy(desc(userHidden.createdAt)),
-          tx.select({ kind: userMutes.kind, value: userMutes.value }).from(userMutes).where(eq(userMutes.userId, userId)).orderBy(desc(userMutes.createdAt)),
-          tx.select({ id: userReads.storyId }).from(userReads).where(eq(userReads.userId, userId)).orderBy(desc(userReads.createdAt)),
-          tx.select({ id: articleVotes.articleId, value: articleVotes.value }).from(articleVotes).where(eq(articleVotes.userId, userId)),
-          tx
+        // One connection for all ten, one after another: in parallel they'd take the whole pool.
+        inTurn(
+          () => tx.select({ kind: userSaves.kind, id: userSaves.targetId }).from(userSaves).where(eq(userSaves.userId, userId)).orderBy(desc(userSaves.createdAt)),
+          () => tx.select({ id: userHidden.articleId }).from(userHidden).where(eq(userHidden.userId, userId)).orderBy(desc(userHidden.createdAt)),
+          () => tx.select({ kind: userMutes.kind, value: userMutes.value }).from(userMutes).where(eq(userMutes.userId, userId)).orderBy(desc(userMutes.createdAt)),
+          () => tx.select({ id: userReads.storyId }).from(userReads).where(eq(userReads.userId, userId)).orderBy(desc(userReads.createdAt)),
+          () => tx.select({ id: articleVotes.articleId, value: articleVotes.value }).from(articleVotes).where(eq(articleVotes.userId, userId)),
+          () => tx
             .select({ slug: editorialPosts.slug })
             .from(editorialVotes)
             .innerJoin(editorialPosts, eq(editorialPosts.id, editorialVotes.postId))
             .where(eq(editorialVotes.userId, userId)),
-          tx.select({ id: storyVotes.storyId }).from(storyVotes).where(eq(storyVotes.userId, userId)),
-          tx.select({ id: commentLikes.commentId }).from(commentLikes).where(eq(commentLikes.userId, userId)),
+          () => tx.select({ id: storyVotes.storyId }).from(storyVotes).where(eq(storyVotes.userId, userId)),
+          () => tx.select({ id: commentLikes.commentId }).from(commentLikes).where(eq(commentLikes.userId, userId)),
           // The reader's own votes only: one carried from a duplicate isn't shown on the original, so
           // they can still vote there themselves (which makes it theirs, kept if the duplicate is unmarked).
-          tx.select({ id: forumVotes.threadId }).from(forumVotes).where(and(eq(forumVotes.userId, userId), isNull(forumVotes.fromThreadId))),
-          tx.select({ id: forumPostVotes.postId }).from(forumPostVotes).where(eq(forumPostVotes.userId, userId)),
-        ]),
+          () => tx.select({ id: forumVotes.threadId }).from(forumVotes).where(and(eq(forumVotes.userId, userId), isNull(forumVotes.fromThreadId))),
+          () => tx.select({ id: forumPostVotes.postId }).from(forumPostVotes).where(eq(forumPostVotes.userId, userId)),
+        ),
       );
       const vote = (v: number) => (v > 0 ? 1 : -1) as 1 | -1;
       return {
@@ -1012,14 +1013,14 @@ export const accountRoutes =
         const saved = (kind: SaveKind) => and(eq(userSaves.userId, userId), eq(userSaves.kind, kind));
         const [posts, ownComments, threads, replies] = await db.transaction(async (tx) =>
           // One connection, not four of the pool.
-          Promise.all([
-            tx
+          inTurn(
+            () => tx
               .select({ savedAt: userSaves.createdAt, id: editorialPosts.id, slug: editorialPosts.slug, kind: editorialPosts.kind, title: editorialPosts.title, subtitle: editorialPosts.subtitle, coverImageUrl: editorialPosts.coverImageUrl, publishedAt: editorialPosts.publishedAt })
               .from(userSaves)
               .innerJoin(editorialPosts, and(eq(editorialPosts.id, userSaves.targetId), eq(editorialPosts.status, "published")))
               .where(saved("editorial"))
               .orderBy(desc(userSaves.createdAt)),
-            tx
+            () => tx
               .select({ savedAt: userSaves.createdAt, id: comments.id, body: comments.body, username: comments.username, likes: comments.likes, createdAt: comments.createdAt, articleId: comments.articleId, storyId: comments.storyId, postSlug: editorialPosts.slug })
               .from(userSaves)
               .innerJoin(comments, and(eq(comments.id, userSaves.targetId), sql`${comments.hiddenAt} is null`))
@@ -1029,20 +1030,20 @@ export const accountRoutes =
                 and (${comments.storyId} is null or exists (select 1 from articles a where a.story_id = ${comments.storyId} and a.hidden_at is null))
                 and (${comments.editorialPostId} is null or ${editorialPosts.status} = 'published')`))
               .orderBy(desc(userSaves.createdAt)),
-            tx
+            () => tx
               .select({ savedAt: userSaves.createdAt, id: forumThreads.id, board: forumThreads.board, title: forumThreads.title, nickname: forumThreads.nickname, score: forumThreads.score, replyCount: forumThreads.replyCount, createdAt: forumThreads.createdAt })
               .from(userSaves)
               .innerJoin(forumThreads, and(eq(forumThreads.id, userSaves.targetId), sql`${forumThreads.hiddenAt} is null`))
               .where(saved("thread"))
               .orderBy(desc(userSaves.createdAt)),
-            tx
+            () => tx
               .select({ savedAt: userSaves.createdAt, id: forumPosts.id, threadId: forumPosts.threadId, threadTitle: forumThreads.title, board: forumThreads.board, body: forumPosts.body, nickname: forumPosts.nickname, createdAt: forumPosts.createdAt })
               .from(userSaves)
               .innerJoin(forumPosts, and(eq(forumPosts.id, userSaves.targetId), sql`${forumPosts.hiddenAt} is null`))
               .innerJoin(forumThreads, and(eq(forumThreads.id, forumPosts.threadId), sql`${forumThreads.hiddenAt} is null`))
               .where(saved("reply"))
               .orderBy(desc(userSaves.createdAt)),
-          ]),
+          ),
         );
         const iso = <T extends { savedAt: Date; createdAt?: Date; publishedAt?: Date | null }>(r: T) => ({
           ...r,

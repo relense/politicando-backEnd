@@ -38,7 +38,11 @@ with ties in name order.
     "since": "2022-05-28",             // new: when they were elected to the post; null when no source says (never guessed)
     "sinceSource": "https://rr.pt/…",  // new: the news report that gives `since`
     "coLeaders": [],                   // new: who shares the post (Livre: Jorge Pinto), same fields as the leader
-    "asOf": "2026-12-10"               // when the curated list was last checked
+    "asOf": "2026-12-10",              // when the curated list was last checked
+    "verifiedAt": "2026-12-01",        // new: when the leadership was last confirmed (see below)
+    "verifiedHow": "site",             // new: "list" (our check), "site" (the party's own page) or "news" (a re-election report)
+    "verifiedSource": "https://www.psd.pt/pt/presidente", // new: the page or report; null for "list"
+    "disputed": null                   // new: { note, source } when who leads is in question (PAN)
   },
   "asOf": "2026-12-09T07:04:11.000Z"   // new: seats and votes as of the last parliament sync
 }]
@@ -64,6 +68,15 @@ with ties in name order.
   Jorge Pinto (`coLeaders[0]`). Show both, side by side, with the same title: each co-leader now
   carries its own `title` ("Porta-voz do LIVRE"), so label it with that, never "Líder". `[]` for every
   other party. (Rui Tavares stopped being spokesperson in July 2026; the list now says so.)
+- **`verifiedAt` (new):** the latest of three confirmations: our own check of the list (`asOf`,
+  `verifiedHow: "list"`), the monthly read of the party's own page (`"site"`), or a news report of
+  the listed leader's re-election (`"news"`). Show it small, under the leader: "Verificado a 1 de
+  dezembro de 2026", linking `verifiedSource` when set ("no site do partido" / "nas notícias").
+  How the list is kept current: [leadership-watch.md](leadership-watch.md).
+- **`disputed` (new):** `{ note, source }` when who leads the party is in question; null otherwise.
+  Today only the PAN: the Constitutional Court annulled its leadership's December 2025 election.
+  Show `note` (one sentence, in Portuguese) next to the leader, with a link to `source`, and keep
+  the leader shown: they still act as leader.
 
 ## `GET /parties/:slug/votes`
 

@@ -75,6 +75,10 @@ describe("parties", () => {
         sinceSource: "https://rr.pt/noticia/politica/2022/05/28/luis-montenegro-e-o-novo-lider-do-psd/286237/",
         coLeaders: [],
         asOf: "2026-12-10",
+        verifiedAt: "2026-12-10",
+        verifiedHow: "list",
+        verifiedSource: null,
+        disputed: null,
       },
       asOf: null,
     });
