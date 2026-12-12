@@ -13,8 +13,8 @@ with ties in name order.
   "acronym": "PSD",
   "name": "Partido Social Democrata",
   "website": "https://www.psd.pt/",
-  "assemblySeats": 89,                 // seats in parliament now
-  "seatsAsOf": "2026-10-08",
+  "assemblySeats": 89,                 // seats in parliament now: its sitting deputies, counted at every parliament sync
+  "seatsAsOf": "2026-12-12",           // the day of that count
   "governmentMembers": 14,             // people in the Government in office, see below
   "lastElection": {                    // latest legislativas with results; null if it didn't run
     "id": "legislativas-2025",         // GET /elections/legislativas-2025
@@ -52,6 +52,11 @@ with ties in name order.
   so does each partner. PSD, CDS-PP and PPM all show the AD's 2 million votes, with
   `coalition: true`. Say "in coalition" next to these numbers rather than adding them up.
   `mandates` are the coalition's seats too; `assemblySeats` is the party's own.
+- **`assemblySeats` follows the parliament:** a deputy who leaves their party's group (a "não
+  inscrito", like Bruno Nunes from the Chega in December 2026) stops counting for the party the
+  day the parliament records it. Deputies outside any group aren't a party, so they're not in this
+  list: `GET /parliament` gives them as the group `Ninsc` (`party: null`) with the deputies, for a
+  "Não inscritos" card next to the parties.
 - `votes` and `validPct` are summed over every list the party ran in: the AD ran under two
   names in 2025, with PPM in the Açores.
 - `governmentMembers` counts people in office whose deputy record belongs to the party.

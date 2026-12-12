@@ -31,8 +31,9 @@ export const seedParties = async (db: Db) => {
         acronym: sql`excluded.acronym`,
         name: sql`excluded.name`,
         website: sql`excluded.website`,
-        assemblySeats: sql`excluded.assembly_seats`,
-        seatsAsOf: sql`excluded.seats_as_of`,
+        // The parliament sync counts seats from the sitting deputies: a newer count than this file's wins.
+        assemblySeats: sql`case when ${parties.seatsAsOf} > excluded.seats_as_of then ${parties.assemblySeats} else excluded.assembly_seats end`,
+        seatsAsOf: sql`greatest(${parties.seatsAsOf}, excluded.seats_as_of)`,
       },
     });
 };

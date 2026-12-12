@@ -15,6 +15,8 @@ export const resetDb = async (db: Db) => {
       admin_sessions, admins, case_people, case_events, case_sources, cases, interests, reports, forum_posts,
       forum_threads, editorial_posts, newsletter_subscribers, stories, podcast_episodes, user_sessions, user_saves, user_hidden, user_mutes, user_reads, notifications, user_follows, predictions, users restart identity cascade`,
   );
+  // Parties aren't truncated (ids stay put): forget seat counts a parliament sync left, so the seed sets them again.
+  await db.execute(sql`update parties set seats_as_of = null`);
   await seedParties(db);
 };
 
