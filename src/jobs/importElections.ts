@@ -2,7 +2,7 @@ import { loadDatabaseConfig } from "../config.js";
 import { createDb } from "../db/client.js";
 import { ELECTIONS, sourceUrl } from "../elections/catalog.js";
 import { importCandidates } from "../elections/candidates.js";
-import { HISTORIC_LEGISLATIVAS, importHistoricLegislativas } from "../elections/historic.js";
+import { ARCHIVE, importArchive } from "../elections/archive/index.js";
 import { importElection } from "../elections/import.js";
 import { importMayors } from "../elections/mayors.js";
 import { createPoliteClient } from "../ingestion/politeClient.js";
@@ -16,18 +16,19 @@ import { notingPages, recordImport } from "../sources/importLog.js";
  *   npm run elections:import -- legislativas-2025    just one (or several)
  *   npm run elections:import -- --parishes           every body down to parishes (slow)
  *   npm run elections:import -- --refresh            re-download what's already stored
- *   npm run elections:import -- --historic           only the legislativas 1975–2009 (curated, no download)
+ *   npm run elections:import -- --historic           only the archive (curated from the CNE's maps, no download)
  *
- * The historic legislativas (src/elections/historic.ts) are loaded with every full run.
+ * The archive (src/elections/archive/: legislativas 1975–2009, older europeias and presidenciais,
+ * regionais, referendums) is also loaded on every deploy, by the seed.
  */
 const args = process.argv.slice(2);
 const ids = args.filter((a) => !a.startsWith("--"));
 const historicOnly = args.includes("--historic");
 const chosen = historicOnly ? [] : ids.length > 0 ? ELECTIONS.filter((e) => ids.includes(e.id)) : ELECTIONS;
-const historic = historicOnly || ids.length === 0 ? HISTORIC_LEGISLATIVAS : HISTORIC_LEGISLATIVAS.filter((e) => ids.includes(e.id));
-const unknown = ids.filter((id) => !ELECTIONS.some((e) => e.id === id) && !HISTORIC_LEGISLATIVAS.some((e) => e.id === id));
+const historic = historicOnly || ids.length === 0 ? ARCHIVE : ARCHIVE.filter((e) => ids.includes(e.id));
+const unknown = ids.filter((id) => !ELECTIONS.some((e) => e.id === id) && !ARCHIVE.some((e) => e.id === id));
 if (unknown.length > 0) {
-  console.error(`Unknown election(s): ${unknown.join(", ")}. Known: ${[...HISTORIC_LEGISLATIVAS, ...ELECTIONS].map((e) => e.id).join(", ")}`);
+  console.error(`Unknown election(s): ${unknown.join(", ")}. Known: ${[...ARCHIVE, ...ELECTIONS].map((e) => e.id).join(", ")}`);
   process.exit(1);
 }
 
@@ -39,7 +40,7 @@ const client = createPoliteClient({ defaultDelayMs: 1_000 });
 const pages = notingPages(client);
 
 try {
-  if (historic.length > 0) console.log(JSON.stringify({ historic: await importHistoricLegislativas(db, historic) }));
+  if (historic.length > 0) console.log(JSON.stringify({ historic: await importArchive(db, historic) }));
   for (const election of chosen) {
     // One election failing (a download that didn't come through) doesn't stop the others.
     pages.take();

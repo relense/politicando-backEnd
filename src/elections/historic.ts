@@ -1,7 +1,3 @@
-import { sql } from "drizzle-orm";
-import type { Db } from "../db/client.js";
-import { electionLists, electionResults, electionTurnout, elections, places } from "../db/schema.js";
-
 /*
  * Legislativas before the results site existed (1975 Constituinte to 2009): national totals
  * only, copied by hand from the CNE's official maps (mapas oficiais, as published in the
@@ -378,37 +374,3 @@ export const HISTORIC_LEGISLATIVAS: HistoricElection[] = [
       { list: "MPT", name: "Movimento O Partido da Terra", partySlugs: ["mpt"], coalition: false, votes: 3265, mandates: 0 },
     ],
   },];
-
-const TOP = "GLOBAL-990000";
-const round2 = (n: number) => Math.round(n * 100) / 100;
-
-/** Stores the historic legislativas at the whole-country level. Safe to re-run. */
-export const importHistoricLegislativas = async (db: Db, list: HistoricElection[] = HISTORIC_LEGISLATIVAS) => {
-  await db.insert(places).values({ key: TOP, name: "Total", level: "global", parentKey: null, dicofre: null }).onConflictDoNothing();
-  for (const e of list) {
-    const valid = e.voters - (e.blank ?? 0) - e.null;
-    await db.transaction(async (tx) => {
-      await tx
-        .insert(elections)
-        .values({ id: e.id, type: "legislativas", name: e.name, date: e.date, organs: ["AR"], sourceUrl: e.sourceUrl, importedAt: new Date() })
-        .onConflictDoUpdate({ target: elections.id, set: { name: e.name, date: e.date, sourceUrl: e.sourceUrl, importedAt: new Date() } });
-      await tx.delete(electionResults).where(sql`${electionResults.electionId} = ${e.id}`);
-      await tx.delete(electionTurnout).where(sql`${electionTurnout.electionId} = ${e.id}`);
-      await tx.delete(electionLists).where(sql`${electionLists.electionId} = ${e.id}`);
-      await tx.insert(electionLists).values(
-        e.lists.map((l) => ({ electionId: e.id, list: l.list, name: l.name, coalition: l.coalition, citizens: false, partySlugs: l.partySlugs })),
-      );
-      await tx.insert(electionTurnout).values({
-        electionId: e.id, organ: "AR", placeKey: TOP, registered: e.registered, voters: e.voters,
-        turnoutPct: round2((e.voters / e.registered) * 100), blank: e.blank ?? 0, null: e.null, totalMandates: e.seats,
-      });
-      await tx.insert(electionResults).values(
-        e.lists.map((l) => ({
-          electionId: e.id, organ: "AR", placeKey: TOP, list: l.list, label: null, votes: l.votes,
-          pct: round2((l.votes / e.voters) * 100), validPct: round2((l.votes / valid) * 100), mandates: l.mandates, presidents: null,
-        })),
-      );
-    });
-  }
-  return { elections: list.length };
-};

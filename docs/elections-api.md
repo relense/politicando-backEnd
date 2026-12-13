@@ -1,4 +1,4 @@
-# Elections API (results since 2011; legislativas since 1975)
+# Elections API (every national election and referendum since 1975)
 
 Base URL: `/api/v2`. Spec at `/docs`.
 
@@ -10,13 +10,49 @@ country to a town.
 | Type | Elections | Bodies (`organ`) |
 |---|---|---|
 | `legislativas` | 1975 (Constituinte), 1976, 1979, 1980, 1983, 1985, 1987, 1991, 1995, 1999, 2002, 2005, 2009, 2011, 2015, 2019, 2022, 2024, 2025 | `AR`: Assembleia da República |
-| `europeias` | 2014, 2019 (`EUR`), 2024 (`PE`) | European Parliament |
-| `presidenciais` | 2011, 2016, 2021 | `PR` |
+| `europeias` | 1987, 1989, 1994, 1999, 2004, 2009 (`PE`), 2014, 2019 (`EUR`), 2024 (`PE`) | European Parliament |
+| `presidenciais` | 1976, 1980, 1986 (two rounds), 1991, 1996, 2001, 2006, 2011, 2016, 2021, 2026 (two rounds) | `PR` |
 | `autarquicas` | 2013, 2017, 2021, 2025 | `CM` câmara, `AM` assembleia municipal, `AF` assembleia de freguesia |
+| `regionais` | Açores: 1976–2024, every election. Madeira: 1976–2025, every election | `ALRAA` (Açores), `ALRAM` (Madeira) |
+| `referendo` | 1998 (aborto), 1998 (regionalização), 2007 (aborto) | `RN`; the regionalização had a second question, `RN2` |
 
-Not yet available: **presidenciais 2026**, which isn't on the MAI site.
+Not yet available: autárquicas before 2013.
 
-Election ids are `<type>-<year>`, e.g. `legislativas-2025`.
+Election ids are `<type>-<year>`, e.g. `legislativas-2025`. Regionais add the region
+(`regionais-acores-2024`, `regionais-madeira-2025`), referendums the subject
+(`referendo-1998-ivg`, `referendo-1998-regionalizacao`, `referendo-2007-ivg`), and second rounds
+end in `-2a-volta` (`presidenciais-1986-2a-volta`).
+
+### The archive: elections from the CNE's official maps
+
+Everything before the results site (2011), and everything it never covered (regionais,
+referendums), comes from the CNE's official maps (*mapas oficiais*), with every rectification
+applied. `sourceUrl` is the map itself (a PDF). Figures are as published; a handful of obvious
+misprints, which the map's own other figures correct (a row's percentage, the column total),
+are fixed, with a comment by the election in `src/elections/archive/`.
+
+- **Depth:** most have the whole electorate only (`deepestLevel: "country"`: no map, no
+  drill-down). **Europeias 1999, 2004 and 2009** also have every district, the Açores, Madeira
+  and abroad: `deepestLevel: "district"`, so they get the district map. The top place's
+  children are `LOCAL-500000` (Território nacional) and `FOREIGN-600000` (Estrangeiro).
+- **Presidenciais 1976–2006:** `list` is the name the candidate was known by ("Ramalho Eanes",
+  "Mário Soares"), `name` their full name. `partySlugs` is empty: candidates, not parties
+  (colour them neutrally, as for 2011 on). 1986 went to a second round (Soares beat Freitas do
+  Amaral), so it has two elections, like 2026.
+- **Regionais:** the top place is the region (`LOCAL-400000` Açores, `LOCAL-300000` Madeira),
+  not the country. **Madeira 1976–2004** elected its deputies by municipality, so those years
+  have the 11 municipalities (`deepestLevel: "municipality"`, with seats per municipality, and
+  `/dhondt?place=LOCAL-310300` works for Funchal). Since 2007 Madeira is a single círculo. The
+  Açores' círculos are islands, which aren't places yet: region totals only. `turnout.totalMandates` is the assembly's size, which changed over time, so
+  draw the hemicycle from it. `mandates` is each list's total seats, the Açores' compensation
+  círculo included (since 2008).
+- **Referendums:** `lists` are the answers, `Sim` and `Não`; `validPct` is the headline figure.
+  `election.questions` has the question asked, by organ: show it. None reached 50% turnout, so
+  none was binding (say so). The 1998 regionalização asked two questions: `RN`, the general
+  one, everywhere; `RN2`, about the voter's own region, only on the mainland (so its
+  registered voters are fewer). Switch with `?organ=RN2`. On the RN2 count, blank means blank
+  answers to that question.
+- `podium` (in `GET /elections`): the top three, for cards that show more than the winner.
 
 ### Legislativas 1975–2009 (whole country only)
 
@@ -58,6 +94,8 @@ The elections menu, newest first.
     "turnout": { "registered": 10850000, "voters": 6340000, "turnoutPct": 58.23,
                  "blank": 80000, "null": 90000, "totalMandates": 230 },
     "winner": { /* a list result, see below */ },
+    "podium": [ /* the top three list results, winner first */ ],
+    "questions": null,                  // referendums: { "RN": "Concorda com…?" }
     "imported": true                    // false while the import is still running
   }]
 }

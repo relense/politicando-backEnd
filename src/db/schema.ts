@@ -751,14 +751,26 @@ export const places = pgTable(
   (table) => [index("places_parent_idx").on(table.parentKey)],
 );
 
-/** An election, from the electoral administration's results site (see src/elections/catalog.ts). */
+export type ElectionType = "legislativas" | "autarquicas" | "europeias" | "presidenciais" | "regionais" | "referendo";
+
+/**
+ * An election or referendum: from the electoral administration's results site (src/elections/catalog.ts),
+ * or from the CNE's official maps for older ones (src/elections/archive/).
+ */
 export const elections = pgTable("elections", {
   id: text().primaryKey(),
-  type: text().$type<"legislativas" | "autarquicas" | "europeias" | "presidenciais">().notNull(),
+  type: text().$type<ElectionType>().notNull(),
   name: text().notNull(),
   date: date().notNull(),
-  /** Bodies elected: AR, CM (câmara), AM (assembleia municipal), AF (assembleia de freguesia), PE, PR. */
+  /**
+   * Bodies elected: AR, CM (câmara), AM (assembleia municipal), AF (assembleia de freguesia), PE, PR,
+   * ALRAA / ALRAM (regional assemblies of the Açores / Madeira). Referendums: RN, and RN2 for a second question.
+   */
   organs: text().array().notNull(),
+  /** Referendums: the question asked, by organ ("RN", "RN2"). */
+  questions: jsonb().$type<Record<string, string>>(),
+  /** Elections from the archive: a hash of the curated figures, so a deploy rewrites only what changed. */
+  archiveHash: text("archive_hash"),
   sourceUrl: text("source_url").notNull(),
   importedAt: timestamp("imported_at", { withTimezone: true }),
 });

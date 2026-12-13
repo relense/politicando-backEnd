@@ -5,7 +5,8 @@ import { importElection, type ElectionSource } from "../src/elections/import.js"
 import { dicofreOf, levelOf, maiUrls, parseResults, partiesInList } from "../src/elections/mai.js";
 import { parseV3Election, parseV3Options, placeNameKey, v3Urls } from "../src/elections/maiV3.js";
 import { importMayors } from "../src/elections/mayors.js";
-import { HISTORIC_LEGISLATIVAS, importHistoricLegislativas } from "../src/elections/historic.js";
+import { ARCHIVE, importArchive, importHistoricLegislativas } from "../src/elections/archive/index.js";
+import { HISTORIC_LEGISLATIVAS } from "../src/elections/historic.js";
 import { candidatesUrl, importCandidates, looselySame, parseCandidates, properName } from "../src/elections/candidates.js";
 import { deputies, folded, parties } from "../src/db/schema.js";
 import { eq, sql, type SQL } from "drizzle-orm";
@@ -461,6 +462,7 @@ describe("election endpoints", () => {
       const page = (await get(`/elections/${item.id}`)).body;
       expect(item.turnout, item.id).toEqual(page.turnout);
       expect(item.winner, item.id).toEqual(page.lists[0]);
+      expect(item.podium, item.id).toEqual(page.lists.slice(0, 3));
     }
     await importHistoricLegislativas(db, HISTORIC_LEGISLATIVAS.filter((e) => e.id === "legislativas-1979"));
     const after = (await get("/elections")).body.items;
@@ -576,5 +578,86 @@ describe("historic legislativas", () => {
     expect(e.body.turnout).toMatchObject({ registered: 7_249_346, voters: 6_007_453, blank: 42_863, null: 120_851, totalMandates: 250, turnoutPct: 82.87 });
     expect(e.body.lists[0]).toMatchObject({ list: "AD", partySlugs: ["psd", "cds-pp", "ppm"], coalition: true, votes: 2_554_458, mandates: 121 });
     expect(e.body.lists).toHaveLength(12);
+  });
+});
+
+describe("elections archive (the CNE's maps)", () => {
+  const PARTY_SLUGS = new Set(["ps", "psd", "cds-pp", "pcp", "pev", "be", "pan", "livre", "il", "chega", "ppm", "mpt", "pctp-mrpp", "mas", "nc", "pls", "ptp", "jpp", "rir", "adn", "nova-direita", "volt", "atua", "tu"]);
+
+  it("adds up: votes to voters, seats to the seats at stake, districts to the whole", () => {
+    expect(new Set(ARCHIVE.map((e) => e.id)).size).toBe(ARCHIVE.length);
+    for (const e of ARCHIVE) {
+      expect(e.id, e.id).toMatch(/^[a-z]+(?:-[a-z]+)?-\d{4}(-[a-z0-9-]{1,20})?$/);
+      const counts = [{ ...e, label: e.id }, ...(e.second ? [{ ...e.second, label: `${e.id} RN2` }] : [])];
+      for (const c of counts) {
+        const counted = c.lists.reduce((sum, l) => sum + l.votes, 0) + (c.blank ?? 0) + c.null;
+        // As published: a few maps are off by a handful of votes (legislativas 2002, 804).
+        expect(Math.abs(counted - c.voters), c.label).toBeLessThanOrEqual(804);
+        if (c.registered !== null) expect(c.voters, c.label).toBeLessThanOrEqual(c.registered);
+        if (c.seats !== null) expect(c.lists.reduce((sum, l) => sum + (l.mandates ?? 0), 0), c.label).toBe(c.seats);
+        expect(new Set(c.lists.map((l) => l.list)).size, c.label).toBe(c.lists.length);
+      }
+      for (const l of e.lists) for (const s of l.partySlugs) expect(PARTY_SLUGS.has(s), `${e.id} ${l.list} ${s}`).toBe(true);
+      if (e.type === "presidenciais" || e.type === "referendo") expect(e.seats, e.id).toBeNull();
+      const areas = e.areas ?? [];
+      if (areas.length > 0) {
+        expect(areas.reduce((sum, a) => sum + a.voters, 0), e.id).toBe(e.voters);
+        for (const l of e.lists) expect(areas.reduce((sum, a) => sum + (a.lists.find((x) => x.list === l.list)?.votes ?? 0), 0), `${e.id} ${l.list}`).toBe(l.votes);
+      }
+    }
+  });
+
+  it("holds every national election since 1975 that the results site lacks", () => {
+    const ids = new Set(ARCHIVE.map((e) => e.id));
+    for (const year of [1987, 1989, 1994, 1999, 2004, 2009]) expect(ids.has(`europeias-${year}`), String(year)).toBe(true);
+    for (const id of ["1976", "1980", "1986", "1986-2a-volta", "1991", "1996", "2001", "2006"]) expect(ids.has(`presidenciais-${id}`), id).toBe(true);
+    for (const id of ["1998-ivg", "1998-regionalizacao", "2007-ivg"]) expect(ids.has(`referendo-${id}`), id).toBe(true);
+  });
+
+  it("serves presidenciais, europeias with districts, and referendums, and rewrites only what changed", async () => {
+    const first = await importArchive(db);
+    expect(first.changed).toHaveLength(ARCHIVE.length);
+    expect((await importArchive(db)).changed).toEqual([]);
+    expect((await importArchive(db, ARCHIVE.slice(0, 1), { force: true })).changed).toEqual([ARCHIVE[0]!.id]);
+
+    const pr = (await get("/elections?type=presidenciais")).body.items;
+    expect(pr.find((e: { id: string }) => e.id === "presidenciais-1986-2a-volta")).toMatchObject({
+      round: 2, deepestLevel: "country", winner: { list: "Mário Soares", validPct: 51.18 }, podium: [{ list: "Mário Soares" }, { list: "Freitas do Amaral" }],
+    });
+    expect(pr.find((e: { id: string }) => e.id === "presidenciais-1986")).toMatchObject({ round: 1, winner: { list: "Freitas do Amaral" } });
+
+    const pe = (await get("/elections?type=europeias")).body.items.find((e: { id: string }) => e.id === "europeias-2009");
+    expect(pe).toMatchObject({ deepestLevel: "district", turnout: { totalMandates: 22 }, winner: { list: "PPD/PSD", mandates: 8 } });
+    const top = (await get("/elections/europeias-2009")).body;
+    expect(top.children.map((c: { key: string }) => c.key).sort()).toEqual(["FOREIGN-600000", "LOCAL-500000"]);
+    const home = (await get("/elections/europeias-2009/places/LOCAL-500000")).body;
+    expect(home.children).toHaveLength(20);
+    expect(home.children.find((c: { name: string }) => c.name === "Lisboa")).toMatchObject({ key: "LOCAL-110000", dicofre: "11" });
+    expect((await get("/elections/europeias-2009/dhondt")).body.matchesOfficial).toBe(true);
+
+    const rn = await get("/elections/referendo-1998-regionalizacao?organ=RN2");
+    expect(rn.status).toBe(200);
+    expect(rn.body.election).toMatchObject({ type: "referendo", organs: ["RN", "RN2"] });
+    expect(rn.body.election.questions.RN2).toMatch(/da sua área de recenseamento/);
+    expect(rn.body.lists.map((l: { list: string }) => l.list)).toEqual(["Não", "Sim"]);
+    expect((await get("/elections/referendo-2007-ivg")).body.lists[0]).toMatchObject({ list: "Sim", validPct: 59.25 });
+    expect((await get("/elections?type=referendo")).body.items).toHaveLength(3);
+
+    const regionais = (await get("/elections?type=regionais")).body.items;
+    expect(regionais).toHaveLength(28);
+    expect(regionais.find((e: { id: string }) => e.id === "regionais-acores-2024")).toMatchObject({
+      deepestLevel: "country", turnout: { totalMandates: 57 }, winner: { list: "PPD/PSD.CDS-PP.PPM", partySlugs: ["psd", "cds-pp", "ppm"], mandates: 26 },
+    });
+    const acores = (await get("/elections/regionais-acores-2024")).body;
+    expect(acores.place).toMatchObject({ key: "LOCAL-400000", name: "Açores" });
+    expect(acores.children).toEqual([]);
+    // Madeira's círculos were its municipalities until 2004: a map for those years.
+    expect(regionais.find((e: { id: string }) => e.id === "regionais-madeira-1996")).toMatchObject({ deepestLevel: "municipality" });
+    const madeira = (await get("/elections/regionais-madeira-1996?organ=ALRAM")).body;
+    expect(madeira.place.key).toBe("LOCAL-300000");
+    expect(madeira.children).toHaveLength(11);
+    expect(madeira.children.find((c: { name: string }) => c.name === "Funchal")).toMatchObject({ dicofre: "3103", winner: { list: "PPD/PSD" } });
+    expect((await get("/elections/regionais-madeira-1996/dhondt?place=LOCAL-310300")).body.matchesOfficial).toBe(true);
+    expect((await get("/elections/regionais-madeira-2025")).body.turnout.totalMandates).toBe(47);
   });
 });

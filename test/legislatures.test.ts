@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { cases, caseEvents } from "../src/db/schema.js";
-import { importHistoricLegislativas } from "../src/elections/historic.js";
+import { importHistoricLegislativas } from "../src/elections/archive/index.js";
 import { LEGISLATURE_ELECTIONS } from "../src/modules/legislatures/routes.js";
 import { LEGISLATURE_EVENTS } from "../src/parliament/legislatureEvents.js";
 import { LEGISLATURES, legislatureDates } from "../src/parliament/legislatures.js";

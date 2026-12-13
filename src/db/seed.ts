@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { pathToFileURL } from "node:url";
 import { loadDatabaseConfig } from "../config.js";
 import { syncAfterVoteNotes } from "../budget/afterVote.js";
+import { importArchive } from "../elections/archive/index.js";
 import { importContentPosts } from "../editorial/markdownFiles.js";
 import { PARTY_DEFINITIONS, SEATS_AS_OF } from "../matching/parties.js";
 import { importLocalElectedFiles } from "../places/localElected.js";
@@ -44,6 +45,10 @@ export const seed = async (db: Db) => {
   console.log(JSON.stringify(await syncLocalOfficials(db)));
   // Names of everyone elected locally (data/*-eleitos.json); does nothing unless a file changed.
   console.log(JSON.stringify({ localElected: await importLocalElectedFiles(db) }));
+  // Elections from the CNE's maps (src/elections/archive/): only those whose figures changed are rewritten.
+  const archive = await importArchive(db);
+  console.log(JSON.stringify({ electionArchive: archive.changed.length ? archive.changed : "unchanged" }));
+  if (archive.changed.length > 0) await createRevalidator()(["elections"]);
   // Blog posts written in content/editorial; only new or edited ones are touched.
   const posts = await importContentPosts(db);
   console.log(JSON.stringify({ editorial: posts.filter((p) => p.changed).map((p) => p.slug), unchanged: posts.filter((p) => !p.changed).length }));

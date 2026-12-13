@@ -48,12 +48,20 @@ const turnoutSchema = z.object({
 
 const electionSummarySchema = z.object({
   id: z.string(),
-  type: z.enum(["legislativas", "autarquicas", "europeias", "presidenciais"]),
+  type: z.enum(["legislativas", "autarquicas", "europeias", "presidenciais", "regionais", "referendo"]),
   name: z.string(),
   date: z.string(),
-  organs: z.array(z.string()).describe("AR, PE, PR; autárquicas: CM (câmara), AM (assembleia municipal), AF (freguesia)"),
+  organs: z
+    .array(z.string())
+    .describe(
+      "AR, PE (EUR in 2014 and 2019), PR; autárquicas: CM (câmara), AM (assembleia municipal), AF (freguesia); regionais: ALRAA (Açores), ALRAM (Madeira); referendo: RN, and RN2 for a second question",
+    ),
+  questions: z.record(z.string(), z.string()).nullable().describe("Referendums: the question asked, by organ"),
   sourceUrl: z.string(),
 });
+
+/** "legislativas-2025", "presidenciais-2026-2a-volta", "regionais-acores-2024", "referendo-1998-ivg". */
+const electionIdSchema = z.string().regex(/^[a-z]+(?:-[a-z]+)?-\d{4}(-[a-z0-9-]{1,20})?$/);
 
 const placeResultSchema = z.object({
   election: electionSummarySchema,
@@ -72,7 +80,8 @@ const placeResultSchema = z.object({
     .describe("Places inside this one, with who came first, for maps and drill-down"),
 });
 
-const TOP_PLACES = ["GLOBAL-990000", "LOCAL-500000"];
+/** Where an election's whole-electorate totals are: the country (with abroad, or without), or the region for regionais. */
+const TOP_PLACES = ["GLOBAL-990000", "LOCAL-500000", "LOCAL-400000", "LOCAL-300000"];
 
 export const electionRoutes =
   (db: Db): FastifyPluginAsyncZod =>
@@ -85,6 +94,7 @@ export const electionRoutes =
           name: elections.name,
           date: elections.date,
           organs: elections.organs,
+          questions: elections.questions,
           sourceUrl: elections.sourceUrl,
         })
         .from(elections)
@@ -218,6 +228,7 @@ export const electionRoutes =
           name: elections.name,
           date: elections.date,
           organs: elections.organs,
+          questions: elections.questions,
           sourceUrl: elections.sourceUrl,
           importedAt: elections.importedAt,
         })
@@ -245,16 +256,28 @@ export const electionRoutes =
           from election_results r
           left join election_lists l on l.election_id = r.election_id and l.list = r.list
           where r.election_id = top.election_id and r.organ = top.organ and r.place_key = top.place_key
-          order by r.votes desc, r.list asc limit 1
-        ) w on true`);
-      const top = new Map(tops.rows.map((r) => [r.election_id, r]));
+          order by r.votes desc, r.list asc limit 3
+        ) w on true
+        order by top.election_id, w.votes desc nulls last, w.list asc`);
+      // Up to three rows per election, most votes first: the first is the winner.
+      const top = new Map<string, (typeof tops.rows)[number]>();
+      const podiums = new Map<string, (typeof tops.rows)[number][]>();
+      for (const r of tops.rows) {
+        if (!top.has(r.election_id)) top.set(r.election_id, r);
+        if (r.list != null) podiums.set(r.election_id, [...(podiums.get(r.election_id) ?? []), r]);
+      }
+      const listOf = (r: (typeof tops.rows)[number]) => ({
+        list: r.list!, name: r.name, partySlugs: r.party_slugs ?? [], coalition: r.coalition ?? false, citizens: r.citizens ?? false,
+        votes: r.votes!, pct: r.pct!, validPct: r.valid_pct, mandates: r.mandates, presidents: r.presidents,
+      });
       const levels = await db.execute<{ election_id: string; levels: string[] }>(sql`
         select t.election_id, array_agg(distinct p.level) as levels
         from election_turnout t join places p on p.key = t.place_key
+        where t.place_key not in (${sql.join(TOP_PLACES.map((k) => sql`${k}`), sql`, `)})
         group by t.election_id`);
       const DEPTH = ["parish", "municipality", "district"] as const;
       const deepest = new Map<string, (typeof DEPTH)[number] | "country" | null>(
-        levels.rows.map((r) => [r.election_id, DEPTH.find((level) => r.levels.includes(level)) ?? (r.levels.length ? "country" : null)]),
+        levels.rows.map((r) => [r.election_id, DEPTH.find((level) => r.levels.includes(level)) ?? "country"]),
       );
       return rows.map(({ importedAt, ...election }) => {
         const t = top.get(election.id);
@@ -263,15 +286,11 @@ export const electionRoutes =
           turnout: t
             ? { registered: t.registered, voters: t.voters, turnoutPct: t.turnout_pct, blank: t.blank, null: t.null, totalMandates: t.total_mandates }
             : null,
-          winner:
-            t?.list != null
-              ? {
-                  list: t.list, name: t.name, partySlugs: t.party_slugs ?? [], coalition: t.coalition ?? false, citizens: t.citizens ?? false,
-                  votes: t.votes!, pct: t.pct!, validPct: t.valid_pct, mandates: t.mandates, presidents: t.presidents,
-                }
-              : null,
+          winner: t?.list != null ? listOf(t) : null,
+          podium: (podiums.get(election.id) ?? []).map(listOf),
           imported: importedAt !== null,
-          deepestLevel: deepest.get(election.id) ?? null,
+          // Only the top place (the archive's totals, a region's): "country", no map.
+          deepestLevel: deepest.get(election.id) ?? (t ? "country" : null),
           // Second rounds get ids ending in "-2a-volta".
           round: election.type === "presidenciais" ? (/-2a-volta$/.test(election.id) ? 2 : 1) : null,
         };
@@ -294,7 +313,7 @@ export const electionRoutes =
       {
         schema: {
           tags: ["elections"],
-          summary: "Elections, newest first (legislativas since 1975, the rest since 2011), with who won, and the next ones",
+          summary: "Elections and referendums since 1975, newest first, with who won, and the next ones",
           querystring: z.object({ type: electionSummarySchema.shape.type.optional() }),
           response: {
             200: z.object({
@@ -302,6 +321,7 @@ export const electionRoutes =
                 electionSummarySchema.extend({
                   turnout: turnoutSchema.nullable(),
                   winner: listResultSchema.nullable().describe("Most votes in the main body, whole country"),
+                  podium: z.array(listResultSchema).describe("The three lists (or candidates, or answers) with most votes, winner first"),
                   imported: z.boolean().describe("False while results are still being imported"),
                   deepestLevel: z
                     .enum(["country", "district", "municipality", "parish"])
@@ -339,7 +359,7 @@ export const electionRoutes =
     );
 
     const organQuery = z.object({
-      organ: z.string().regex(/^[A-Z]{2,3}$/).optional().describe("Body; defaults to the election's main one"),
+      organ: z.string().regex(/^[A-Z][A-Z0-9]{1,5}$/).optional().describe("Body; defaults to the election's main one"),
     });
 
     app.get(
@@ -348,7 +368,7 @@ export const electionRoutes =
         schema: {
           tags: ["elections"],
           summary: "Whole-country results of an election, with each district",
-          params: z.object({ id: z.string().regex(/^[a-z]+-\d{4}(-[a-z0-9-]{1,20})?$/) }),
+          params: z.object({ id: electionIdSchema }),
           querystring: organQuery,
           response: { 200: placeResultSchema, 400: errorSchema, 404: errorSchema },
         },
@@ -362,7 +382,7 @@ export const electionRoutes =
         schema: {
           tags: ["elections"],
           summary: "Results in one place (district, municipality or parish), with the places inside it",
-          params: z.object({ id: z.string().regex(/^[a-z]+-\d{4}(-[a-z0-9-]{1,20})?$/), key: placeKeySchema }),
+          params: z.object({ id: electionIdSchema, key: placeKeySchema }),
           querystring: organQuery,
           response: { 200: placeResultSchema, 400: errorSchema, 404: errorSchema },
         },
@@ -376,7 +396,7 @@ export const electionRoutes =
         schema: {
           tags: ["elections"],
           summary: "Seats recomputed from the votes with the d'Hondt method, in one place that elects seats",
-          params: z.object({ id: z.string().regex(/^[a-z]+-\d{4}(-[a-z0-9-]{1,20})?$/) }),
+          params: z.object({ id: electionIdSchema }),
           querystring: organQuery.extend({
             place: placeKeySchema
               .optional()
@@ -464,7 +484,7 @@ export const electionRoutes =
         schema: {
           tags: ["elections"],
           summary: "Candidate lists in one círculo: who was on each list, in order, and who got in",
-          params: z.object({ id: z.string().regex(/^[a-z]+-\d{4}(-[a-z0-9-]{1,20})?$/) }),
+          params: z.object({ id: electionIdSchema }),
           querystring: z.object({
             place: placeKeySchema.optional().describe("The círculo; required for legislativas (a district, FOREIGN-800000 or FOREIGN-900000)"),
             list: z.string().max(60).optional().describe('One list, as on the ballot ("PS")'),
