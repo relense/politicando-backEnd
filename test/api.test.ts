@@ -75,6 +75,10 @@ describe("parties", () => {
         sinceSource: "https://rr.pt/noticia/politica/2022/05/28/luis-montenegro-e-o-novo-lider-do-psd/286237/",
         coLeaders: [],
         asOf: "2026-12-10",
+        verifiedAt: "2026-12-10",
+        verifiedHow: "list",
+        verifiedSource: null,
+        disputed: null,
       },
       asOf: null,
     });
@@ -467,6 +471,8 @@ describe("platform", () => {
   it("reports health", async () => {
     const response = await app.inject({ method: "GET", url: "/health" });
     expect(response.statusCode).toBe(200);
+    // ?db=1 also asks the database.
+    expect((await app.inject({ method: "GET", url: "/health?db=1" })).json()).toEqual({ status: "ok" });
   });
 
   it("only allows configured CORS origins", async () => {

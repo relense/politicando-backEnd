@@ -6,6 +6,7 @@ import { importArchive } from "../elections/archive/index.js";
 import { importContentPosts } from "../editorial/markdownFiles.js";
 import { PARTY_DEFINITIONS, SEATS_AS_OF } from "../matching/parties.js";
 import { importLocalElectedFiles } from "../places/localElected.js";
+import { reseatDeputies } from "../parliament/reseat.js";
 import { syncLocalOfficials } from "../places/localOfficials.js";
 import { createDb, type Db } from "./client.js";
 import { createRevalidator } from "../revalidate.js";
@@ -31,8 +32,9 @@ export const seedParties = async (db: Db) => {
         acronym: sql`excluded.acronym`,
         name: sql`excluded.name`,
         website: sql`excluded.website`,
-        assemblySeats: sql`excluded.assembly_seats`,
-        seatsAsOf: sql`excluded.seats_as_of`,
+        // The parliament sync counts seats from the sitting deputies: a newer count than this file's wins.
+        assemblySeats: sql`case when ${parties.seatsAsOf} > excluded.seats_as_of then ${parties.assemblySeats} else excluded.assembly_seats end`,
+        seatsAsOf: sql`greatest(${parties.seatsAsOf}, excluded.seats_as_of)`,
       },
     });
 };
@@ -41,6 +43,10 @@ export const seedParties = async (db: Db) => {
 export const seed = async (db: Db) => {
   await seedParties(db);
   console.log(`Seeded ${PARTY_DEFINITIONS.length} parties`);
+  // A party leader changed in src/parties/leaders.ts sits in front from this deploy on (estimated seats only).
+  const reseated = await reseatDeputies(db);
+  console.log(JSON.stringify({ reseated }));
+  if (reseated.moved > 0) await createRevalidator()(["parliament"]);
   // Cheap, and keeps local officials in step with the election data after each deploy.
   console.log(JSON.stringify(await syncLocalOfficials(db)));
   // Names of everyone elected locally (data/*-eleitos.json); does nothing unless a file changed.

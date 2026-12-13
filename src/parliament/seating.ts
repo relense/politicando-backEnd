@@ -73,8 +73,24 @@ export const estimateSeats = (
     );
     ranked.forEach((deputy, i) => {
       const seat = free[i];
-      if (seat !== undefined) estimated.set(deputy.id, seat);
+      if (seat !== undefined) {
+        estimated.set(deputy.id, seat);
+        usedSeats.add(seat);
+      }
     });
   }
+  // Deputies with no seats of their group's on the map (a "não inscrito" who left a group): the
+  // seats left over, which are usually the ones they sat in, back rows first.
+  const leftOver = SEATS.map(([seat]) => seat)
+    .filter((seat) => !usedSeats.has(seat))
+    .sort((a, b) => ROW_OF_SEAT.get(b)! - ROW_OF_SEAT.get(a)! || a - b);
+  const homeless = [...byGroup.entries()]
+    .filter(([group]) => seatsFrontToBack(group).length === 0)
+    .flatMap(([, members]) => members)
+    .sort((a, b) => b.importance - a.importance || a.name.localeCompare(b.name, "pt") || a.id - b.id);
+  homeless.forEach((deputy, i) => {
+    const seat = leftOver[i];
+    if (seat !== undefined) estimated.set(deputy.id, seat);
+  });
   return estimated;
 };

@@ -1,0 +1,1 @@
+CREATE INDEX "election_turnout_place_idx" ON "election_turnout" USING btree ("place_key");

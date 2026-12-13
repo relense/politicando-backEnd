@@ -3,7 +3,8 @@ import { buildApp } from "../src/app.js";
 import { parseContract, parseResources, placeMatcher, procedureKind, type StoredPlace } from "../src/contracts/base.js";
 import { importContracts } from "../src/contracts/import.js";
 import { refreshPartyStats } from "../src/contracts/partyStats.js";
-import { contractImports, places } from "../src/db/schema.js";
+import { eq } from "drizzle-orm";
+import { contractImports, contracts, places } from "../src/db/schema.js";
 import { createTestDb, resetDb } from "./helpers.js";
 
 /** A record shaped like the BASE files on dados.gov.pt. */
@@ -142,8 +143,8 @@ async function* stream(items: unknown[]) {
   yield* items;
 }
 
-const seed = async () => {
-  await db.insert(places).values(PLACES.map((p) => ({ ...p, level: p.level as "district" | "municipality", dicofre: null })));
+const seed = async ({ places: withPlaces = true } = {}) => {
+  if (withPlaces) await db.insert(places).values(PLACES.map((p) => ({ ...p, level: p.level as "district" | "municipality", dicofre: null })));
   return importContracts(
     db,
     stream([
@@ -174,8 +175,14 @@ const get = async (url: string) => {
 
 describe("importContracts", () => {
   it("stores contracts and their parties, and replaces them on re-import", async () => {
-    expect(await seed()).toEqual({ read: 4, imported: 3, invalid: 1, unplaced: 0 });
-    await importContracts(db, stream([record({ precoContratual: 1, adjudicatarios: [] })]));
+    expect(await seed()).toEqual({ read: 4, imported: 3, changed: 3, invalid: 1, unplaced: 0 });
+    // The same records again: nothing is rewritten.
+    const [before] = await db.select({ importedAt: contracts.importedAt }).from(contracts).where(eq(contracts.id, "100"));
+    expect(await seed({ places: false })).toMatchObject({ imported: 3, changed: 0 });
+    const [after] = await db.select({ importedAt: contracts.importedAt }).from(contracts).where(eq(contracts.id, "100"));
+    expect(after!.importedAt).toEqual(before!.importedAt);
+    expect((await get("/contracts/100")).body.suppliers).not.toEqual([]);
+    expect(await importContracts(db, stream([record({ precoContratual: 1, adjudicatarios: [] })]))).toMatchObject({ changed: 1 });
     const { body } = await get("/contracts/100");
     expect(body).toMatchObject({ price: 1, suppliers: [], entities: [{ nif: "506415082" }] });
   });

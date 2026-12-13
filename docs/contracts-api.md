@@ -204,8 +204,8 @@ One NIF, which can be a public body, a company or both:
 
 The totals and charts (`/contracts/procedures`, `/contracts/stats`, `/contracts/parties/:nif`)
 add up all ~690k contracts, which takes 2–4 s per call on the production database. The data
-only changes once a week (the Monday import), so the API keeps these answers in memory until
-the next import:
+only changes once a week (the import on Sunday night), so the API keeps these answers in memory until
+the next import that changes something:
 
 - The page with no filters (procedures, `stats` by year, plus entity, supplier and municipality
   with `limit=8`) is computed when the server starts and right after each import, so it
@@ -213,6 +213,12 @@ the next import:
 - Anything else (a town's page, another `limit`, a party page) is slow the first time it's
   asked for after an import or a deploy, then instant.
 - `GET /contracts` (the list) isn't cached; it's paged and uses indexes (~0.2 s).
+- `sort=closest` ("similar contracts") is cached the same way, per query.
+- **At most 3 of the heavy reads run at once.** These are the totals and charts, `sort=closest` and
+  the party pages, when not cached. Up to 30 more wait their turn. Past that, the API answers
+  **503 `busy`** at once. It protects the database from crawls: today a crawl of contract pages
+  took the whole API down. Treat it as "try later": hide the section, never show "nothing found".
+  Don't keep the page in the cache for a day.
 
 What helps on the frontend side (`app/contratos/page.tsx`):
 

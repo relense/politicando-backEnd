@@ -96,6 +96,11 @@ Newest first (by `date`, then `id`). `limit` 1-50, default 20.
 
 All of these need an admin session with role moderator or above.
 
+Not every message comes from a reader: the party leadership watch files its own, as kind `error`,
+with a message starting `[Vigilância de lideranças]`, no email and no `followUpHash`
+([leadership-watch.md](leadership-watch.md)). Answering one by email isn't possible (there's no
+reader to answer); close it once dealt with.
+
 | Method | Path | |
 |---|---|---|
 | GET | `/admin/feedback?status=&kind=&limit=` | Messages, newest first. `status`: `open`, `answered`, `closed` |

@@ -119,6 +119,7 @@ export const syncBudget = async (
   const results: BudgetSyncResult[] = [];
   const warnings: string[] = [];
   const unavailable: string[] = [];
+  const failed: string[] = [];
   for (const legislature of wanted) {
     const folder = findFolderLink(page, legislature);
     if (!folder) {
@@ -142,7 +143,12 @@ export const syncBudget = async (
           unavailable.push(`OE${file.year}: ${file.url} answered with a web page, not the file`);
           continue;
         }
-        results.push(await storeBudgetYear(db, file.year, file.url, text, raw));
+        try {
+          results.push(await storeBudgetYear(db, file.year, file.url, text, raw));
+        } catch (error) {
+          // Our side (the database, a file we can't read): the run must fail, even if another year was stored.
+          failed.push(`OE${file.year}: ${error instanceof Error ? error.message : String(error)}`);
+        }
       } catch (error) {
         warnings.push(`OE${file.year}: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -151,5 +157,5 @@ export const syncBudget = async (
   // Every file answered with a web page: their file server is down, not our import.
   if (results.length === 0 && warnings.length === 0 && unavailable.length > 0) throw new SourceUnavailableError(unavailable.join("; "));
   warnings.push(...unavailable);
-  return { results, warnings };
+  return { results, warnings, failed };
 };

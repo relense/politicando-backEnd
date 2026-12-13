@@ -19,3 +19,10 @@ export const GROUP_TO_PARTY_SLUG: Record<string, string> = {
 
 export const partySlugForGroup = (group: string | null | undefined) =>
   (group && GROUP_TO_PARTY_SLUG[group]) ?? null;
+
+/**
+ * How the parliament marks a deputy outside every group ("deputado não inscrito"): someone who left
+ * their party's group, like Bruno Nunes leaving the Chega's in 2026. They keep their seat and their
+ * vote, but belong to no party here.
+ */
+export const UNATTACHED_GROUP = "Ninsc";

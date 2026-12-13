@@ -161,21 +161,44 @@ export const contractRoutes =
   async (app) => {
     // Totals and charts scan every contract, and the data only changes when the weekly import
     // runs: keep the answers until contract_imports says there's new data.
-    const cache = createVersionedCache<unknown>({
-      version: async () =>
-        (await db.execute<{ v: string | null }>(sql`select max(imported_at)::text as v from contract_imports`)).rows[0]?.v ?? "none",
-      checkEveryMs: recheckMs,
-    });
+    const version = async () =>
+      (await db.execute<{ v: string | null }>(sql`select max(imported_at)::text as v from contract_imports`)).rows[0]?.v ?? "none";
+    const cache = createVersionedCache<unknown>({ version, checkEveryMs: recheckMs });
+    // Answers for one contract or one company (similar contracts, a party's page): a crawl makes
+    // thousands of them, so they're kept apart and can't push the totals above out of memory.
+    const pageCache = createVersionedCache<unknown>({ version, checkEveryMs: recheckMs, max: 1_000 });
     const cached = <T>(name: string, query: Record<string, unknown>, compute: () => Promise<T>) =>
       cache.get(cacheKey(name, query), compute) as Promise<T>;
+    const pageCached = <T>(name: string, query: Record<string, unknown>, compute: () => Promise<T>) =>
+      pageCache.get(cacheKey(name, query), compute) as Promise<T>;
+
+    // The heavy reads (totals, charts, similar contracts, a party's page) scan thousands to millions
+    // of rows: only a few run at once, and past a short queue the answer is 503 busy, so a crawl
+    // can't take every database connection. Cached answers don't wait.
+    const HEAVY_AT_ONCE = 3;
+    const HEAVY_QUEUE = 30;
+    let running = 0;
+    const waiting: (() => void)[] = [];
+    const heavy = async <T>(run: () => Promise<T>): Promise<T> => {
+      if (running < HEAVY_AT_ONCE) running++;
+      else if (waiting.length >= HEAVY_QUEUE) throw new ApiError(503, "busy", "The server is busy; try again shortly");
+      // A finished query hands its slot straight to the next in the queue.
+      else await new Promise<void>((resolve) => waiting.push(resolve));
+      try {
+        return await run();
+      } finally {
+        const next = waiting.shift();
+        if (next) next();
+        else running--;
+      }
+    };
 
     if (warm) {
       const fill = async () => {
         try {
-          await Promise.all([
-            ...WARM.procedures.map((q) => procedureTotals(proceduresQuery.parse(q))),
-            ...WARM.stats.map((q) => stats(statsQuery.parse(q))),
-          ]);
+          // One after another: they're the heaviest queries there are.
+          for (const q of WARM.procedures) await procedureTotals(proceduresQuery.parse(q));
+          for (const q of WARM.stats) await stats(statsQuery.parse(q));
         } catch (error) {
           app.log.warn({ err: error }, "Couldn't precompute the contracts totals");
         }
@@ -248,12 +271,13 @@ export const contractRoutes =
           response: {
             200: z.object({ items: z.array(summarySchema), nextCursor: z.string().nullable() }),
             400: errorSchema,
+            503: errorSchema,
           },
         },
       },
       async (request) => {
         const { sort, price, cursor, limit, ...filters } = request.query;
-        if (sort === "closest") return closest(filters, price, cursor, limit);
+        if (sort === "closest") return pageCached("closest", { ...filters, price, cursor, limit }, () => heavy(() => closest(filters, price, cursor, limit)));
         const column = sort === "price" ? sql`c.price` : sql`c.published_at`;
         let after = sql`true`;
         if (cursor) {
@@ -345,7 +369,7 @@ export const contractRoutes =
     );
 
     async function procedureTotals(query: z.infer<typeof proceduresQuery>) {
-      return cached("procedures", query, async () => {
+      return cached("procedures", query, () => heavy(async () => {
         const rows = await db.execute<{ kind: string; count: number; total: number }>(sql`
           select c.procedure_kind as kind, count(*)::int as count, round(coalesce(sum(c.price), 0)::numeric, 2)::float8 as total
           from contracts c where ${conditionsOf(query)} group by 1`);
@@ -353,11 +377,11 @@ export const contractRoutes =
         return {
           items: PROCEDURES.map((p) => ({ ...p, count: byKind.get(p.kind)?.count ?? 0, total: byKind.get(p.kind)?.total ?? 0 })),
         };
-      });
+      }));
     }
 
     async function stats(query: z.infer<typeof statsQuery>) {
-      return cached("stats", query, async () => {
+      return cached("stats", query, () => heavy(async () => {
         const { by, order, limit, ...filters } = query;
         const where = conditionsOf(filters);
         const top = sql`order by ${order === "count" ? sql`count` : sql`total`} desc, key limit ${limit}`;
@@ -389,23 +413,24 @@ export const contractRoutes =
             from contracts c cross join unnest(c.place_keys) as k(key) join places pl on pl.key = k.key and pl.level = ${by}
             where ${where} group by pl.key ${top}`;
         }
-        const [rows, totals, updated, years] = await Promise.all([
-          db.execute<z.infer<typeof groupSchema> & { country?: string | null }>(statement),
-          db.execute<{ count: number; total: number }>(sql`select ${aggregates} from contracts c where ${where}`),
-          db.execute<{ at: string | null }>(sql`select max(imported_at)::text as at from contract_imports`),
-          db.execute<{ year: number }>(sql`select year::int from contract_imports order by year`),
-        ]);
+        // One after another (one connection, not four); the totals are the same for every grouping
+        // of the same filters, so they're computed once for all of them.
+        const rows = await db.execute<z.infer<typeof groupSchema> & { country?: string | null }>(statement);
+        const totals = await cached("totals", filters, () => db.execute<{ count: number; total: number }>(sql`select ${aggregates} from contracts c where ${where}`));
+        const imports = await db.execute<{ at: string | null; years: number[] }>(
+          sql`select max(imported_at)::text as at, coalesce(array_agg(year::int order by year), '{}') as years from contract_imports`,
+        );
         return {
           by,
           items: rows.rows.map((r) =>
             by === "procedure" ? { ...r, label: procedureLabel(r.key) } : by === "entity" || by === "supplier" ? groupOut({ ...r, country: r.country ?? null }) : r,
           ),
           totals: totals.rows[0] ?? { count: 0, total: 0 },
-          updatedAt: updated.rows[0]?.at ?? null,
-          years: years.rows.map((r) => r.year),
+          updatedAt: imports.rows[0]?.at ?? null,
+          years: imports.rows[0]?.years ?? [],
           source: CONTRACTS_DATASET_URL,
         };
-      });
+      }));
     }
 
     app.get(
@@ -431,7 +456,7 @@ export const contractRoutes =
       },
       async (request) => {
         // A big public body has tens of thousands of contracts: cached like the totals.
-        const party = await cached("party", { nif: request.params.nif }, () => partyOf(request.params.nif));
+        const party = await pageCached("party", { nif: request.params.nif }, () => heavy(() => partyOf(request.params.nif)));
         if (!party) throw notFound("Contract party");
         return party;
       },
@@ -471,14 +496,13 @@ export const contractRoutes =
         };
       };
 
-      const [asEntity, asSupplier, latest] = await Promise.all([
-        side("entity"),
-        side("supplier"),
-        db.execute<Row>(sql`
-          select ${summaryColumns} from contracts c
-          where c.id in (select contract_id from contract_parties where nif = ${nif})
-          order by c.published_at desc nulls last, c.id desc nulls last limit 10`),
-      ]);
+      // One after another: one connection per page, not three.
+      const asEntity = await side("entity");
+      const asSupplier = await side("supplier");
+      const latest = await db.execute<Row>(sql`
+        select ${summaryColumns} from contracts c
+        where c.id in (select contract_id from contract_parties where nif = ${nif})
+        order by c.published_at desc nulls last, c.id desc nulls last limit 10`);
       return { nif, name, person: false, asEntity, asSupplier, latest: await summaries(latest.rows) };
     }
 

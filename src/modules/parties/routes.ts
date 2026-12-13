@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../../db/client.js";
-import { governmentMembers, initiatives, parties } from "../../db/schema.js";
+import { governmentMembers, initiatives, parties, partyLeadershipChecks } from "../../db/schema.js";
 import { notFound } from "../../errors.js";
 import { curatedParty } from "../../government/parties.js";
 import { ASOF_DESCRIPTION, parliamentAsOf } from "../../parliament/asOf.js";
@@ -70,6 +70,17 @@ const partySchema = z.object({
         )
         .describe("Who shares the post (Livre has two spokespeople, same title); [] for one leader"),
       asOf: z.string().describe("When our curated list was last checked"),
+      verifiedAt: z
+        .string()
+        .describe(
+          'When the leadership was last confirmed (YYYY-MM-DD): by us, by the party\'s own site (monthly) or by news of a re-election, whichever is latest. "Verificado a 1 de dezembro"',
+        ),
+      verifiedHow: z.enum(["list", "site", "news"]).describe("What confirmed it: our own check (list), the party's site, or a news report"),
+      verifiedSource: z.string().nullable().describe("The party's page or the news report that confirmed it; null for our own check"),
+      disputed: z
+        .object({ note: z.string().describe("One sentence for readers, in Portuguese"), source: z.string().describe("The report that says so: link it") })
+        .nullable()
+        .describe("Set when who leads the party is in question (an annulled leadership election, as with the PAN in 2026); show it next to the leader"),
     })
     .nullable()
     .describe("Who leads the party. Curated by hand for parties with seats; null for the rest"),
@@ -178,10 +189,25 @@ export const partyRoutes =
         );
         const photoOf = (l: { deputyId: number | null; governmentMemberId: string | null }) =>
           l.deputyId !== null ? photoUrl(l.deputyId) : l.governmentMemberId ? (memberPhotos.get(l.governmentMemberId) ?? null) : null;
+        const checks = new Map((await db.select().from(partyLeadershipChecks)).map((c) => [c.party, c]));
+        const verified = (party: string) => {
+          const check = checks.get(party);
+          const at = check?.verifiedAt?.toISOString().slice(0, 10);
+          return at && at > LEADERS_AS_OF
+            ? { verifiedAt: at, verifiedHow: check!.verifiedHow ?? ("site" as const), verifiedSource: check!.verifiedSource }
+            : { verifiedAt: LEADERS_AS_OF, verifiedHow: "list" as const, verifiedSource: null };
+        };
         const leaders = new Map(
-          PARTY_LEADERS_LIST.map(({ party, coLeaders = [], ...l }) => [
+          PARTY_LEADERS_LIST.map(({ party, coLeaders = [], checkUrl: _checkUrl, disputed = null, ...l }) => [
             party,
-            { ...l, photoUrl: photoOf(l), coLeaders: coLeaders.map((c) => ({ ...c, title: l.title, photoUrl: photoOf(c) })), asOf: LEADERS_AS_OF },
+            {
+              ...l,
+              photoUrl: photoOf(l),
+              coLeaders: coLeaders.map((c) => ({ ...c, title: l.title, photoUrl: photoOf(c) })),
+              asOf: LEADERS_AS_OF,
+              ...verified(party),
+              disputed,
+            },
           ]),
         );
 

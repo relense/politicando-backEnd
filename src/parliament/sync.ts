@@ -1,4 +1,4 @@
-import { inArray, notInArray } from "drizzle-orm";
+import { inArray, notInArray, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { overwriteAll } from "../db/upsert.js";
 import {
@@ -8,8 +8,8 @@ import {
   initiatives,
   parties,
 } from "../db/schema.js";
-import { partySlugForGroup } from "./groups.js";
-import { importanceOf, parseLeadership, type Leadership } from "./leadership.js";
+import { partySlugForGroup, UNATTACHED_GROUP } from "./groups.js";
+import { importanceOf, parseLeadership, seatingImportance, type Leadership } from "./leadership.js";
 import type { OpenDataLoader } from "./openData.js";
 import { parseDeputies, parseInitiative, type ParsedDeputy, type ParsedInitiative } from "./parse.js";
 import { SEAT_ASSIGNMENTS } from "./seatAssignments.js";
@@ -63,11 +63,18 @@ const checkSeatMap = (parsed: ParsedDeputy[], warnings: string[]) => {
     groups.reduce((map, group) => map.set(group ?? "none", (map.get(group ?? "none") ?? 0) + 1), new Map<string, number>());
   const seated = count(parsed.filter((d) => d.active).map((d) => d.parliamentaryGroup));
   const mapped = count(SEATS.map(([, group]) => group));
-  for (const group of new Set([...seated.keys(), ...mapped.keys()])) {
-    if (seated.get(group) !== mapped.get(group)) {
+  // Deputies outside any group have no seats of their own on the map: they fill the seats their
+  // former groups left empty, so those gaps are expected as long as the numbers agree.
+  const unattached = seated.get(UNATTACHED_GROUP) ?? 0;
+  const groups = [...new Set([...seated.keys(), ...mapped.keys()])].filter((g) => g !== UNATTACHED_GROUP);
+  const gaps = groups.reduce((n, g) => n + Math.max(0, (mapped.get(g) ?? 0) - (seated.get(g) ?? 0)), 0);
+  for (const group of groups) {
+    const fewer = (seated.get(group) ?? 0) < (mapped.get(group) ?? 0);
+    if (seated.get(group) !== mapped.get(group) && !(fewer && gaps === unattached)) {
       warnings.push(`Seat map has ${mapped.get(group) ?? 0} seats for ${group}, but ${seated.get(group) ?? 0} deputies sit for it`);
     }
   }
+  if (unattached > 0 && gaps !== unattached) warnings.push(`${unattached} deputies sit outside any group, but the groups leave ${gaps} seats empty`);
 };
 
 /**
@@ -103,14 +110,14 @@ export const syncParliament = async (
   const estimated = estimateSeats(
     parsedDeputies
       .filter((d) => d.active)
-      .map((d) => ({ id: d.id, group: d.parliamentaryGroup, name: d.name, importance: ranked.get(d.id)!.score })),
+      .map((d) => ({ id: d.id, group: d.parliamentaryGroup, name: d.name, importance: seatingImportance(d.id, ranked.get(d.id)!.score) })),
     seats,
   );
 
   const partyRows = await db.select({ id: parties.id, slug: parties.slug }).from(parties);
   const partyBySlug = new Map(partyRows.map((p) => [p.slug, p.id]));
   for (const deputy of parsedDeputies) {
-    if (deputy.active && deputy.parliamentaryGroup && !deputy.partySlug) {
+    if (deputy.active && deputy.parliamentaryGroup && !deputy.partySlug && deputy.parliamentaryGroup !== UNATTACHED_GROUP) {
       warnings.push(`Unknown parliamentary group ${deputy.parliamentaryGroup} (${deputy.name}): add it to src/parliament/groups.ts`);
     }
   }
@@ -141,6 +148,13 @@ export const syncParliament = async (
       .update(deputies)
       .set({ active: false, seat: null, seatEstimated: false })
       .where(notInArray(deputies.id, ids));
+
+    // Each party's seats are its sitting deputies, so someone leaving a group (to sit as a
+    // "não inscrito") is counted the day the parliament records it, not when a file is edited.
+    await tx.execute(sql`
+      update parties p set
+        assembly_seats = coalesce((select count(*) from deputies d where d.active and d.party_id = p.id), 0),
+        seats_as_of = ${now.toISOString().slice(0, 10)}::date`);
 
     const knownDeputies = new Set(ids);
     for (const batch of chunks(parsedInitiatives)) {
