@@ -48,7 +48,11 @@ export const createReaderSession = async (db: Db, userId: number) => {
  * session, flagged (`restriction`), so taking part answers 403 with why. Returns a new expiry
  * when it was extended.
  */
+/** What createReaderSession hands out (32 random bytes, base64url): anything else is refused without asking the database. */
+const TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
+
 export const sessionReader = async (db: Db, token: string): Promise<{ reader: Reader; renewedUntil: Date | null } | null> => {
+  if (!TOKEN_SHAPE.test(token)) return null;
   const tokenHash = hashToken(token);
   const [row] = await db
     .select({

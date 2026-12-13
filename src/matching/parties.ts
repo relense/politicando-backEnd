@@ -2,7 +2,8 @@
  * Party list: Tribunal Constitucional register, checked 2026-11-01
  * (https://www.tribunalconstitucional.pt/tc/partidos.html).
  * Seats: "Current composition" table of the English Wikipedia page for the
- * 17th Legislature, as edited 2026-10-08. Check against parlamento.pt.
+ * 17th Legislature, as edited 2026-10-08: only a starting value. Every parliament sync
+ * replaces them with the count of each party's sitting deputies (src/parliament/sync.ts).
  * Websites: requested and checked by page title on 2026-11-01, except where a
  * comment says otherwise. Null means no site could be confirmed.
  */

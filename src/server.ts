@@ -6,7 +6,9 @@ import { createRevalidator } from "./revalidate.js";
 import { createMailer } from "./newsletter/mailer.js";
 
 const config = loadApiConfig();
-const { db, pool } = createDb(config.DATABASE_URL);
+// 15 connections (the jobs take 3 each). A slow query is cancelled after 15 s, and a request waits at most 10 s for a free connection:
+// under a crawl, requests fail fast instead of piling up until the whole API stops answering.
+const { db, pool } = createDb(config.DATABASE_URL, { statementTimeoutMs: 15_000, connectionTimeoutMs: 10_000, max: 15 });
 
 const mailer = createMailer(config.SMTP_URL, config.MAIL_FROM);
 const newsletter =

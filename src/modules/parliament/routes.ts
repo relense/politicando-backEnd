@@ -326,7 +326,11 @@ export const parliamentRoutes =
                 ),
               }),
               groups: z.array(
-                z.object({ group: z.string(), party: partySchema.nullable(), seats: z.number() }),
+                z.object({
+                  group: z.string().describe('As the parliament writes it; "Ninsc" for the deputies outside any group (não inscritos)'),
+                  party: partySchema.nullable().describe("Null for Ninsc"),
+                  seats: z.number().describe("Its sitting deputies"),
+                }),
               ),
               deputies: z.array(deputySummarySchema),
               initiativeCounts: z.record(statusSchema, z.number()),
@@ -362,20 +366,30 @@ export const parliamentRoutes =
             source: SEAT_MAP_SOURCE,
             width: 1 as const,
             height: SEAT_MAP_HEIGHT,
-            seats: SEATS.map(([number, group, x, y]) => ({
-              number,
-              group,
-              party: partySlugForGroup(group),
-              x,
-              y,
-              deputyId: bySeat.get(number)?.id ?? null,
-              estimated: bySeat.get(number)?.seatEstimated ?? false,
-            })),
+            // A taken seat takes its deputy's group: someone who left a group (a "não inscrito")
+            // keeps the seat, but isn't the party's any more.
+            seats: SEATS.map(([number, group, x, y]) => {
+              const deputy = bySeat.get(number);
+              const seatGroup = deputy ? (deputy.group ?? group) : group;
+              return {
+                number,
+                group: seatGroup,
+                party: partySlugForGroup(seatGroup),
+                x,
+                y,
+                deputyId: deputy?.id ?? null,
+                estimated: deputy?.seatEstimated ?? false,
+              };
+            }),
           },
-          groups: GROUP_ORDER.map(({ group, seats }) => {
-            const slug = partySlugForGroup(group);
-            return { group, party: (slug && partyBySlug.get(slug)) || null, seats };
-          }),
+          // Seats per group are its sitting deputies (not the map's seats), left to right, with the
+          // deputies outside any group ("Ninsc", party null) last.
+          groups: [...GROUP_ORDER.map(({ group }) => group), ...new Set(rows.flatMap((r) => (r.group && !GROUP_ORDER.some((g) => g.group === r.group) ? [r.group] : [])))]
+            .map((group) => {
+              const slug = partySlugForGroup(group);
+              return { group, party: (slug && partyBySlug.get(slug)) || null, seats: rows.filter((r) => r.group === group).length };
+            })
+            .filter((g) => g.seats > 0),
           deputies: rows.map((row) => ({ ...row, photoUrl: photoUrl(row.id) })),
           initiativeCounts: {
             approved: 0, rejected: 0, in_progress: 0, withdrawn: 0,

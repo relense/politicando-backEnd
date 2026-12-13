@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { currentPositions, importanceOf, parseLeadership } from "../src/parliament/leadership.js";
+import { currentPositions, importanceOf, parseLeadership, seatingImportance } from "../src/parliament/leadership.js";
 import { SEATS } from "../src/parliament/seatMap.js";
 import { estimateSeats, rowOfSeat, seatsFrontToBack } from "../src/parliament/seating.js";
 
@@ -38,13 +38,15 @@ describe("parseLeadership", () => {
 });
 
 describe("importanceOf", () => {
-  it("adds party leadership, positions and capped seniority, and lowers temporary substitutes", () => {
+  it("adds positions and capped seniority, and lowers temporary substitutes; party leadership only when seating", () => {
     const leadership = parseLeadership({});
-    // The leadership counts for the seat estimate, but isn't stored: currentPositions adds it when served.
+    // Party leadership isn't stored: currentPositions adds it when served, seatingImportance when seats are estimated.
     expect(importanceOf({ id: 6535, situation: "Efetivo", pastLegislatures: ["XVI", "XV"] }, leadership)).toEqual({
       positions: [],
-      score: 116,
+      score: 6,
     });
+    expect(seatingImportance(6535, 6)).toBe(116);
+    expect(seatingImportance(9, 6)).toBe(6);
     expect(importanceOf({ id: 9, situation: "Efetivo", pastLegislatures: Array(20).fill("X") }, leadership).score).toBe(24);
     expect(importanceOf({ id: 9, situation: "Efetivo Temporário", pastLegislatures: [] }, leadership).score).toBe(-15);
   });

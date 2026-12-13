@@ -16,6 +16,15 @@ Text fields are stored as received: escape them when rendering.
 - Estimated seats have `estimated: true` on the seat and `seatEstimated: true` on the deputy.
   Say so in the UI, e.g. "Lugar aproximado". If real seating data arrives, those flags turn
   `false` and no API change is needed.
+- **Deputies outside any group (não inscritos), `group: "Ninsc"`, `party: null`:** someone
+  who left their party's group, like Bruno Nunes leaving the Chega's in December 2026. They
+  keep their seat, their vote and their mandate; they just belong to no group. The map has no
+  block for them, so they take the seat their old group left empty (estimated, like the
+  rest). That seat then carries `group: "Ninsc"` and `party: null`: colour it as "Não
+  inscrito", not as the party whose block it's in. They count for everything a deputy counts
+  for: the 230, majorities (116), their own vote in every division.
+- **Party leaders sit in front from the deploy that changes the list:** the estimate is redone
+  on every deploy, not only at the daily sync.
 - `positions` lists a deputy's official posts, most important first (e.g. "Líder do grupo
   parlamentar", "Presidente da Comissão de Saúde"). These are good for the seat tooltip.
 
@@ -36,9 +45,10 @@ One call with everything the hemicycle needs.
       // 230 seats
     ]
   },
-  "groups": [                                      // left to right, as in the chamber
-    { "group": "PS", "party": { "slug": "ps", "acronym": "PS", "name": "Partido Socialista" }, "seats": 58 }
-  ],
+  "groups": [                                      // left to right, as in the chamber; Ninsc last
+    { "group": "PS", "party": { "slug": "ps", "acronym": "PS", "name": "Partido Socialista" }, "seats": 58 },
+    { "group": "Ninsc", "party": null, "seats": 1 }  // não inscritos, when there are any
+  ],                                               // seats: the group's sitting deputies (was: its block on the map)
   "deputies": [                                    // the 230 sitting deputies, by name
     {
       "id": 7341,                                  // parliament's ID, stable for life

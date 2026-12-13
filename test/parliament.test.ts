@@ -120,6 +120,36 @@ describe("GET /parliament", () => {
   });
 });
 
+describe("deputies outside any group (não inscritos)", () => {
+  it("counts them apart, seats them where their group left a seat, and takes the seat off the party", async () => {
+    const file = chamber();
+    const leaving = file.Deputados.find((d) => d.DepGP[0]!.gpSigla === "CH")!;
+    (leaving as { DepGP: { gpSigla: string; gpDtInicio: string; gpDtFim: string | null }[] }).DepGP = [
+      { gpSigla: "CH", gpDtInicio: "2025-06-03", gpDtFim: "2026-12-01" },
+      { gpSigla: "Ninsc", gpDtInicio: "2026-12-01", gpDtFim: null },
+    ];
+    const result = await syncParliament(db, loaderFor({ deputies: file }));
+    expect(result.warnings.join(" | ")).toBe("");
+
+    const { body } = await get("/parliament");
+    expect(body.groups.find((g: { group: string }) => g.group === "CH").seats).toBe(59);
+    expect(body.groups.at(-1)).toEqual({ group: "Ninsc", party: null, seats: 1 });
+    const seat = body.seatMap.seats.find((s: { deputyId: number | null }) => s.deputyId === leaving.DepCadId);
+    expect(seat).toMatchObject({ group: "Ninsc", party: null, estimated: true });
+    // The seat the Chega no longer fills.
+    expect(SEATS.find(([n]) => n === seat.number)![1]).toBe("CH");
+    expect(body.seatMap.seats.every((s: { deputyId: number | null }) => s.deputyId !== null)).toBe(true);
+
+    const parties = (await get("/parties")).body as { slug: string; assemblySeats: number; seatsAsOf: string }[];
+    expect(parties.find((p) => p.slug === "chega")).toMatchObject({ assemblySeats: 59, seatsAsOf: new Date().toISOString().slice(0, 10) });
+    expect(parties.find((p) => p.slug === "ps")!.assemblySeats).toBe(58);
+    // A deploy's seed doesn't put back the hand-kept count.
+    const { seedParties } = await import("../src/db/seed.js");
+    await seedParties(db);
+    expect(((await get("/parties")).body as { slug: string; assemblySeats: number }[]).find((p) => p.slug === "chega")!.assemblySeats).toBe(59);
+  });
+});
+
 describe("GET /deputies/:id", () => {
   it("returns the profile, their initiatives and news", async () => {
     const article = await insertArticle(db, { title: "Francisco César no PS" });
