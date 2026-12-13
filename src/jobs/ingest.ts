@@ -11,6 +11,8 @@ import { changedPages, pingIndexNow } from "../seo/indexNow.js";
 import { createRevalidator } from "../revalidate.js";
 import { assignStories } from "../stories/assign.js";
 import { judgeFromEnv } from "../stories/merge.js";
+import { scanLeadershipNews } from "../parties/watch/news.js";
+import { leadershipReaderFromEnv } from "../parties/watch/reader.js";
 
 const config = loadIngestConfig();
 const { db, pool } = createDb(config.DATABASE_URL);
@@ -46,6 +48,14 @@ try {
   await step("hiddenRepeats", () => hideRepeats(db));
   // After the headlines are final: every new article joins a story, or starts one.
   await step("stories", () => assignStories(db, { judge: judgeFromEnv() }));
+  // A party changing leader is news: possible changes go to the admin inbox (docs/leadership-watch.md).
+  const leadershipReader = leadershipReaderFromEnv();
+  if (leadershipReader) {
+    await step("leadership", async () => {
+      const { decisions, ...result } = await scanLeadershipNews(db, { reader: leadershipReader, client });
+      return { ...result, raised: decisions.filter((d) => d.action === "raise").map((d) => `${d.party} ${d.status} ${d.person}`) };
+    });
+  }
   // Not news, but this job runs every hour: old feedback screenshots go here too.
   await step("purgeFeedback", async () => {
     await purgeFeedback(db);
