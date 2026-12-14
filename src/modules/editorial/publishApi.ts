@@ -5,7 +5,8 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../../admin/sessions.js";
 import type { Db } from "../../db/client.js";
-import { budgetProposals, budgetSummaries, editorialPosts, podcastFeedEpisodes } from "../../db/schema.js";
+import { budgetProposals, budgetSummaries, editorialPosts, parties, podcastFeedEpisodes } from "../../db/schema.js";
+import { TOPICS } from "../../parliament/plain.js";
 import { assignSlug, episodePageUrl, FEED_URL } from "../../podcast/feed.js";
 import { parseMarkdownPost, saveMarkdownPosts } from "../../editorial/markdownFiles.js";
 import { ApiError, notFound } from "../../errors.js";
@@ -201,11 +202,18 @@ export const publishRoutes =
       audioUrl: z.string(),
       audioBytes: z.number(),
       imageUrl: z.string().nullable(),
+      parties: z.array(z.string()),
+      topics: z.array(z.string()),
+      chapters: z.array(z.object({ start: z.number(), title: z.string() })),
+      scriptHtml: z.string().nullable(),
+      relatedPostSlug: z.string().nullable(),
     });
     const presentEpisode = (e: typeof podcastFeedEpisodes.$inferSelect) => ({
       guid: e.guid, title: e.title, description: e.description, publishedAt: e.publishedAt.toISOString(), durationSeconds: e.durationSeconds,
       episodeNumber: e.episodeNumber, audioUrl: e.audioUrl, audioBytes: e.audioBytes, imageUrl: e.imageUrl,
+      parties: e.parties, topics: e.topics, chapters: e.chapters, scriptHtml: e.scriptHtml, relatedPostSlug: e.relatedPostSlug,
     });
+    const topicSlugs = new Set(TOPICS.map((t) => t.slug));
     const needStore = () => {
       if (!store) throw new ApiError(503, "storage_unavailable", "The podcast needs the CDN (the R2_* settings)");
       return store;
@@ -254,6 +262,19 @@ export const publishRoutes =
             guid: z.string().trim().min(1).max(200).optional(),
             publishedAt: z.iso.datetime({ offset: true }).optional(),
             imageUrl: z.url({ protocol: /^https$/ }).max(1000).optional().describe("The episode's own square cover, if not the show's"),
+            parties: z.array(z.string().trim().min(1).max(60)).max(20).default([]).describe("Slugs of the parties it covers (as on GET /parties), in the order to show"),
+            topics: z.array(z.string().trim().min(1).max(60)).max(10).default([]).describe("Topic slugs, as on initiatives (habitacao, saude, educacao…)"),
+            chapters: z
+              .array(z.strictObject({ start: z.number().int().min(0), title: z.string().trim().min(1).max(200) }))
+              .max(100)
+              .default([])
+              .describe("In order; the first at 0; each before the end of the episode"),
+            scriptHtml: z.string().trim().min(1).max(200_000).optional().describe("The script as read: HTML with p, a, ul, ol, li, strong, em, br"),
+            relatedPostSlug: z
+              .string()
+              .regex(/^[a-z0-9-]{1,80}$/)
+              .optional()
+              .describe("A blog post (editorial) about the episode's main story; shown once that post is published"),
           }),
           response: {
             200: z.object({
@@ -271,6 +292,22 @@ export const publishRoutes =
         const body = request.body;
         const key = cdn.keyOf(body.audioUrl);
         if (!key || !/^podcast\/.+\.mp3$/.test(key)) throw new ApiError(400, "invalid_audio", "audioUrl must be an mp3 uploaded through POST /publish/podcast/upload");
+        const known = body.parties.length ? new Set((await db.select({ slug: parties.slug }).from(parties)).map((p) => p.slug)) : new Set<string>();
+        const unknownParties = body.parties.filter((slug) => !known.has(slug));
+        if (unknownParties.length) throw new ApiError(400, "unknown_party", `No party with the slug ${unknownParties.join(", ")} (see GET /parties)`);
+        const unknownTopics = body.topics.filter((slug) => !topicSlugs.has(slug));
+        if (unknownTopics.length) throw new ApiError(400, "unknown_topic", `No topic ${unknownTopics.join(", ")}: one of ${[...topicSlugs].join(", ")}`);
+        const chapters = body.chapters;
+        if (
+          chapters.length &&
+          (chapters[0]!.start !== 0 || chapters.some((c, i) => i > 0 && c.start <= chapters[i - 1]!.start) || chapters.at(-1)!.start >= body.durationSeconds)
+        ) {
+          throw new ApiError(400, "invalid_chapters", "Chapters go in order, the first at 0, each starting before the episode ends");
+        }
+        if (body.relatedPostSlug) {
+          const [post] = await db.select({ id: editorialPosts.id }).from(editorialPosts).where(eq(editorialPosts.slug, body.relatedPostSlug));
+          if (!post) throw new ApiError(400, "unknown_post", `No blog post with the slug ${body.relatedPostSlug}`);
+        }
         const file = await cdn.head(key);
         if (!file || file.size === 0) throw new ApiError(400, "audio_missing", "The mp3 isn't uploaded yet: PUT it to uploadUrl first");
         const guid = body.guid ?? randomUUID();
@@ -284,6 +321,11 @@ export const publishRoutes =
           audioUrl: body.audioUrl,
           audioBytes: file.size,
           imageUrl: body.imageUrl ?? null,
+          parties: [...new Set(body.parties)],
+          topics: [...new Set(body.topics)],
+          chapters,
+          scriptHtml: body.scriptHtml ?? null,
+          relatedPostSlug: body.relatedPostSlug ?? null,
         };
         const [existing] = await db.select({ guid: podcastFeedEpisodes.guid }).from(podcastFeedEpisodes).where(eq(podcastFeedEpisodes.guid, guid));
         const [saved] = await db

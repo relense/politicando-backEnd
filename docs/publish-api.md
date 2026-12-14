@@ -137,7 +137,13 @@ to the CDN under `podcast/` and is kept for good.
      "episodeNumber": 19,                                                   // optional
      "guid": "7b08ddad-…",            // optional: keep the old feed's when importing; new episodes get one
      "publishedAt": "2026-12-14T07:30:01Z",   // optional: default now; a future date holds it back until then
-     "imageUrl": "https://…"          // optional: the episode's own square cover
+     "imageUrl": "https://…",         // optional: the episode's own square cover
+     "parties": ["chega", "ps"],      // optional: slugs as on GET /parties, in the order to show
+     "topics": ["educacao"],          // optional: topic slugs as on initiatives (habitacao, saude, …)
+     "chapters": [{ "start": 0, "title": "Abertura" }, { "start": 70, "title": "Reações à reforma da Educação" }],
+                                      // optional: seconds, in order, the first at 0, each before the end
+     "scriptHtml": "<p>…</p>",        // optional: the script as read (p, a, ul, ol, li, strong, em, br)
+     "relatedPostSlug": "bruno-nunes-deixa-o-chega"  // optional: a blog post (POST /publish/post) about the main story
    }
    ```
 
@@ -148,7 +154,10 @@ to the CDN under `podcast/` and is kept for good.
 
 - `GET /api/v2/publish/podcast`: every episode, newest first (scheduled ones too), to check an import.
 - `DELETE /api/v2/publish/podcast/:guid`: takes an episode out of the feed (the mp3 stays).
-- Errors: 400 `invalid_audio` (not one of our `podcast/…mp3` addresses), 400 `audio_missing`
+- **Publishing the same `guid` again replaces every field**: send the whole episode each time
+  (left out = empty). To add chips or chapters to the imported episodes, send them again whole.
+- Errors: 400 `unknown_party`, `unknown_topic`, `invalid_chapters`, `unknown_post` (no blog post
+  with that slug; it may still be a draft, and shows on the page once it's published), 400 `invalid_audio` (not one of our `podcast/…mp3` addresses), 400 `audio_missing`
   (the PUT didn't happen), 401 `invalid_key`, 503 `storage_unavailable` (no R2 settings).
 - **Importing the old feed** (anchor.fm, 19 episodes): for each, download its mp3, upload it
   (steps 1–2), and publish with its original `guid`, `pubDate` as `publishedAt`, title and

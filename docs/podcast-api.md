@@ -129,6 +129,10 @@ they're out. Public, `Cache-Control: public, max-age=60`; publishing revalidates
       "imageUrl": "https://cdn.politicando.pt/podcast/cover-….jpg",  // its own cover, else the show's
       "audioUrl": "https://cdn.politicando.pt/podcast/episodes/….mp3", // for <audio>; seeking works
       "audioBytes": 4012345,
+      "parties": [{ "slug": "chega", "acronym": "CH" }],        // [] when none
+      "topics": [{ "slug": "educacao", "label": "Educação" }],  // same slugs as on initiatives; [] when none
+      "chapters": [{ "start": 0, "title": "Abertura" }, { "start": 70, "title": "Reações à reforma da Educação" }],  // seconds; [] when none
+      "spotifyUrl": "https://open.spotify.com/episode/…",       // null until Spotify has it (usually within the hour)
       "aiGenerated": true, "syntheticVoice": true, "humanReviewed": false
     }
   ],
@@ -141,6 +145,16 @@ they're out. Public, `Cache-Control: public, max-age=60`; publishing revalidates
 - `descriptionHtml`: the show notes with links to the sources. HTML: sanitize it before
   rendering (`p`, `a`, `ul`, `ol`, `li`, `strong`, `em`, `br`).
 - `previous` / `next`: `{ slug, title } | null`, the episodes before and after.
+- `scriptHtml`: the script as read, same tags as `descriptionHtml`; `null` when there's none
+  («Ler o guião do episódio»).
+- `related`: `{ kind: "editorial", slug, title, excerpt, readingMinutes } | null`, a blog post
+  about the episode's main story («Ler mais»); only once that post is published.
+
+Parties, topics, chapters, the script and the related post come from Studio when it publishes
+(`docs/publish-api.md`); episodes published without them have `[]` / `null`. `spotifyUrl` is
+matched automatically: Spotify's copy is the episode it lists closest in time (within 6 hours).
+`GET /api/v2/podcast/latest` (the play bar) also has `slug`: the newest episode's page here, or
+`null` if it isn't in our feed.
 - 404 `not_found` for an unknown slug or an episode not out yet.
 
 The slug is the day it came out (Lisbon) and the title's words, without the title's own date

@@ -1555,6 +1555,15 @@ export const podcastFeedEpisodes = pgTable(
     /** The mp3's exact size, for the enclosure. */
     audioBytes: integer("audio_bytes").notNull(),
     imageUrl: text("image_url"),
+    /** Parties it covers (parties.slug) and topics (TOPICS in src/parliament/plain.ts), in Studio's order. */
+    parties: text().array().notNull().default(sql`'{}'::text[]`),
+    topics: text().array().notNull().default(sql`'{}'::text[]`),
+    /** Chapters, in order, the first at 0 seconds. */
+    chapters: jsonb().$type<{ start: number; title: string }[]>().notNull().default([]),
+    /** The script as read, as HTML (same tags as the description). */
+    scriptHtml: text("script_html"),
+    /** A blog post about the episode's main story (editorial_posts.slug), shown once it's published. */
+    relatedPostSlug: text("related_post_slug"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
