@@ -138,6 +138,10 @@ services:
       # Change when a new legislature starts (see src/parliament/legislatures.ts).
       - key: PARLIAMENT_LEGISLATURE
         value: XVII
+      # «O que propõe»: initiative summaries written by Claude Haiku (src/parliament/initiativeSummary.ts).
+      # The same key as the other crons'. Empty: no summaries.
+      - key: ANTHROPIC_API_KEY
+        sync: false
       # Cloudflare R2, served at cdn.politicando.pt (docs/cdn.md). All five, or none.
       - key: R2_ACCOUNT_ID
         sync: false

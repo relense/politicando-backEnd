@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { articleDeputies, articleInitiatives, deputies } from "../src/db/schema.js";
+import { positionSince } from "../src/parliament/leadership.js";
 import { linkStoredArticles } from "../src/parliament/linkNews.js";
 import { SEATS } from "../src/parliament/seatMap.js";
 import { rowOfSeat, seatsFrontToBack } from "../src/parliament/seating.js";
@@ -181,6 +182,24 @@ describe("GET /deputies/:id", () => {
     expect(body.initiatives.latest.map((i: { id: number }) => i.id)).toEqual([1, 3]);
     expect(body.articles.map((a: { id: number }) => a.id)).toEqual([article.id]);
     expect(body.articles[0].deputies).toEqual([{ id: 7341, name: "Francisco César", party: "ps", matchedOn: null }]);
+    // When the post began, from the organs file, with the deputy's Parliament page as the source.
+    expect(body.positionDates).toEqual([
+      { title: "Líder do grupo parlamentar", since: "2025-06-03", source: "https://www.parlamento.pt/DeputadoGP/Paginas/Biografia.aspx?BID=7341" },
+    ]);
+  });
+
+  it("dates the party post from the curated list, and sends no date without a source", () => {
+    const page = "https://www.parlamento.pt/DeputadoGP/Paginas/Biografia.aspx?BID=2105";
+    const titles = ["Secretário-Geral do Partido Socialista", "Vice-Presidente da Comissão de Ambiente e Energia", "Membro da Comissão Permanente"];
+    expect(positionSince(2105, titles, [{ title: "Membro da Comissão Permanente", since: "2025-06-10" }], page)).toEqual([
+      {
+        title: "Secretário-Geral do Partido Socialista",
+        since: "2025-06-28",
+        source: "https://www.rtp.pt/noticias/politica/somos-um-partido-de-oposicao-a-este-governo-jose-luis-carneiro-e-o-novo-secretario-geral-do-ps_n1665589",
+      },
+      { title: "Vice-Presidente da Comissão de Ambiente e Energia", since: null, source: null },
+      { title: "Membro da Comissão Permanente", since: "2025-06-10", source: page },
+    ]);
   });
 
   it("returns 404 for an unknown deputy and 400 for a bad id", async () => {

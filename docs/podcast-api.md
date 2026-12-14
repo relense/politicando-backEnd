@@ -104,3 +104,10 @@ Without `q`, the response is as below.
 3. Keep "Abrir no Spotify" pointing at `latest.url` (or `show.url`).
 
 The page is cached by the frontend; an hourly revalidation matches how often this changes.
+
+## Our own feed: `GET https://api.politicando.pt/podcast.xml`
+
+RSS 2.0 with Apple's (`itunes:`) and Podcasting 2.0's (`podcast:`) tags, for podcast apps, not
+for the website: the site keeps reading `GET /api/v2/podcast`. Episodes come from Studio
+(`docs/publish-api.md`, "The podcast feed"); the show's details match the anchor.fm feed
+(`src/podcast/feed.ts`). The mp3s are on the CDN, which answers byte ranges, as Apple requires.

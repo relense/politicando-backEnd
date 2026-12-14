@@ -1,11 +1,12 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { audit } from "../../admin/sessions.js";
 import type { Db } from "../../db/client.js";
-import { budgetProposals, budgetSummaries, editorialPosts } from "../../db/schema.js";
+import { budgetProposals, budgetSummaries, editorialPosts, podcastFeedEpisodes } from "../../db/schema.js";
+import { FEED_URL } from "../../podcast/feed.js";
 import { parseMarkdownPost, saveMarkdownPosts } from "../../editorial/markdownFiles.js";
 import { ApiError, notFound } from "../../errors.js";
 import multipart from "@fastify/multipart";
@@ -185,6 +186,142 @@ export const publishRoutes =
           uploadBefore: new Date(now + UPLOAD_SECONDS * 1000).toISOString(),
           deleteAfter: new Date(now + UPLOAD_SECONDS * 1000 + KEPT_SECONDS * 1000).toISOString(),
         };
+      },
+    );
+
+    // The podcast's own feed (GET /podcast.xml): Studio uploads each mp3 straight to the CDN, then
+    // publishes the episode. Files under podcast/ are kept for good.
+    const episodeSchema = z.object({
+      guid: z.string(),
+      title: z.string(),
+      description: z.string(),
+      publishedAt: z.string(),
+      durationSeconds: z.number(),
+      episodeNumber: z.number().nullable(),
+      audioUrl: z.string(),
+      audioBytes: z.number(),
+      imageUrl: z.string().nullable(),
+    });
+    const presentEpisode = (e: typeof podcastFeedEpisodes.$inferSelect) => ({
+      guid: e.guid, title: e.title, description: e.description, publishedAt: e.publishedAt.toISOString(), durationSeconds: e.durationSeconds,
+      episodeNumber: e.episodeNumber, audioUrl: e.audioUrl, audioBytes: e.audioBytes, imageUrl: e.imageUrl,
+    });
+    const needStore = () => {
+      if (!store) throw new ApiError(503, "storage_unavailable", "The podcast needs the CDN (the R2_* settings)");
+      return store;
+    };
+
+    app.post(
+      "/publish/podcast/upload",
+      {
+        config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+        schema: {
+          tags: ["publish"],
+          summary: "Get an address to upload an episode's mp3 to (kept for good), and its public URL",
+          description: "PUT the mp3 to `uploadUrl` within an hour (Content-Type audio/mpeg, raw body), then POST /publish/podcast with `audioUrl: url`.",
+          headers: z.object({ authorization: z.string().optional() }),
+          body: z.strictObject({ contentType: z.literal("audio/mpeg") }),
+          response: {
+            200: z.object({ uploadUrl: z.string(), url: z.string(), uploadBefore: z.string() }),
+            400: errorSchema, 401: errorSchema, 429: errorSchema, 503: errorSchema,
+          },
+        },
+      },
+      async () => {
+        const cdn = needStore();
+        const key = `podcast/episodes/${randomUUID()}.mp3`;
+        const uploadUrl = await cdn.presignPut(key, "audio/mpeg", UPLOAD_SECONDS);
+        return { uploadUrl, url: cdn.publicUrl(key), uploadBefore: new Date(Date.now() + UPLOAD_SECONDS * 1000).toISOString() };
+      },
+    );
+
+    app.post(
+      "/publish/podcast",
+      {
+        config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+        schema: {
+          tags: ["publish"],
+          summary: "Publish (or update) an episode in the podcast feed, once its mp3 is uploaded",
+          description:
+            "Matched by `guid`: a new guid adds the episode, an existing one replaces its details (podcast apps keep it as the same episode). Without `guid`, a new one is made. `publishedAt` in the future holds it back until then; default now. For importing the old feed, send its guid and pubDate.",
+          headers: z.object({ authorization: z.string().optional() }),
+          body: z.strictObject({
+            audioUrl: z.url({ protocol: /^https$/ }).max(1000).describe("The `url` from POST /publish/podcast/upload, after the PUT"),
+            title: z.string().trim().min(1).max(300),
+            description: z.string().trim().min(1).max(20_000).describe("HTML allowed (paragraphs, links to the sources)"),
+            durationSeconds: z.number().int().min(1).max(24 * 60 * 60),
+            episodeNumber: z.number().int().min(1).max(100_000).optional(),
+            guid: z.string().trim().min(1).max(200).optional(),
+            publishedAt: z.iso.datetime({ offset: true }).optional(),
+            imageUrl: z.url({ protocol: /^https$/ }).max(1000).optional().describe("The episode's own square cover, if not the show's"),
+          }),
+          response: {
+            200: z.object({ created: z.boolean(), feedUrl: z.string(), episode: episodeSchema }),
+            400: errorSchema, 401: errorSchema, 429: errorSchema, 503: errorSchema,
+          },
+        },
+      },
+      async (request) => {
+        const cdn = needStore();
+        const body = request.body;
+        const key = cdn.keyOf(body.audioUrl);
+        if (!key || !/^podcast\/.+\.mp3$/.test(key)) throw new ApiError(400, "invalid_audio", "audioUrl must be an mp3 uploaded through POST /publish/podcast/upload");
+        const file = await cdn.head(key);
+        if (!file || file.size === 0) throw new ApiError(400, "audio_missing", "The mp3 isn't uploaded yet: PUT it to uploadUrl first");
+        const guid = body.guid ?? randomUUID();
+        const values = {
+          guid,
+          title: body.title,
+          description: body.description,
+          publishedAt: body.publishedAt ? new Date(body.publishedAt) : new Date(),
+          durationSeconds: body.durationSeconds,
+          episodeNumber: body.episodeNumber ?? null,
+          audioUrl: body.audioUrl,
+          audioBytes: file.size,
+          imageUrl: body.imageUrl ?? null,
+        };
+        const [existing] = await db.select({ guid: podcastFeedEpisodes.guid }).from(podcastFeedEpisodes).where(eq(podcastFeedEpisodes.guid, guid));
+        const [saved] = await db
+          .insert(podcastFeedEpisodes)
+          .values(values)
+          .onConflictDoUpdate({ target: podcastFeedEpisodes.guid, set: { ...values, updatedAt: new Date() } })
+          .returning();
+        await audit(db, null, existing ? "podcast.api_update" : "podcast.api_publish", "podcast", guid);
+        void revalidate(["podcast"]);
+        return { created: !existing, feedUrl: FEED_URL, episode: presentEpisode(saved!) };
+      },
+    );
+
+    app.get(
+      "/publish/podcast",
+      {
+        schema: {
+          tags: ["publish"],
+          summary: "The feed's episodes, newest first, scheduled ones included: to check an import",
+          headers: z.object({ authorization: z.string().optional() }),
+          response: { 200: z.object({ items: z.array(episodeSchema) }), 401: errorSchema },
+        },
+      },
+      async () => ({ items: (await db.select().from(podcastFeedEpisodes).orderBy(desc(podcastFeedEpisodes.publishedAt))).map(presentEpisode) }),
+    );
+
+    app.delete(
+      "/publish/podcast/:guid",
+      {
+        schema: {
+          tags: ["publish"],
+          summary: "Take an episode out of the feed (its mp3 stays on the CDN)",
+          headers: z.object({ authorization: z.string().optional() }),
+          params: z.object({ guid: z.string().min(1).max(200) }),
+          response: { 200: z.object({ removed: z.literal(true) }), 401: errorSchema, 404: errorSchema },
+        },
+      },
+      async (request) => {
+        const removed = await db.delete(podcastFeedEpisodes).where(eq(podcastFeedEpisodes.guid, request.params.guid)).returning({ guid: podcastFeedEpisodes.guid });
+        if (removed.length === 0) throw notFound("Episode");
+        await audit(db, null, "podcast.api_remove", "podcast", request.params.guid);
+        void revalidate(["podcast"]);
+        return { removed: true as const };
       },
     );
 

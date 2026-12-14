@@ -134,6 +134,7 @@ export const syncParliament = async (
             seat: seats.get(deputy.id) ?? estimated.get(deputy.id) ?? null,
             seatEstimated: !seats.has(deputy.id) && estimated.has(deputy.id),
             positions: ranked.get(deputy.id)!.positions,
+            positionDates: ranked.get(deputy.id)!.positionDates,
             importance: ranked.get(deputy.id)!.score,
             updatedAt: now,
           })),

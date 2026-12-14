@@ -1,0 +1,1 @@
+ALTER TABLE "deputies" ADD COLUMN "position_dates" jsonb DEFAULT '[]'::jsonb NOT NULL;

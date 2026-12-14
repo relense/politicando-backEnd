@@ -97,15 +97,16 @@ const PROPOSAL = /Vota[cç][aã]o\s+da\s+Proposta:\s*(\d+[A-Z]+(?:-\d+)?)/g;
 /** The proposals a script puts to the vote, in order, each once (a proposal voted in parts comes up again). */
 export const scriptProposals = (text: string): string[] => [...new Set([...text.matchAll(PROPOSAL)].map((m) => m[1]!))];
 
-export type PdfText = (pdf: Uint8Array) => Promise<string>;
+export type PdfText = (pdf: Uint8Array, options?: { lastPage?: number }) => Promise<string>;
 
 /**
  * A PDF's text, through Poppler's pdftotext (installed in the Docker image). The parliament's
  * scripts come out of an old iTextSharp with streams pdf.js refuses; Poppler reads them.
  */
-export const popplerText: PdfText = (pdf) =>
+export const popplerText: PdfText = (pdf, { lastPage } = {}) =>
   new Promise((resolve, reject) => {
-    const child = spawn("pdftotext", ["-enc", "UTF-8", "-q", "-", "-"], { stdio: ["pipe", "pipe", "pipe"] });
+    const pages = lastPage ? ["-l", String(lastPage)] : [];
+    const child = spawn("pdftotext", ["-enc", "UTF-8", "-q", ...pages, "-", "-"], { stdio: ["pipe", "pipe", "pipe"] });
     const out: Buffer[] = [];
     const timer = setTimeout(() => child.kill("SIGKILL"), 60_000);
     child.stdout.on("data", (chunk: Buffer) => out.push(chunk));

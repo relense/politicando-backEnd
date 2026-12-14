@@ -64,6 +64,21 @@ const currentRoles = (member: Json) =>
     .map((role) => str(role.carDes))
     .filter((role): role is string => role !== null);
 
+/** "2025-06-03" from the file's dates ("2025-06-03" or "2025-06-03T00:00:00"); null otherwise. */
+const day = (value: unknown) => {
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(str(value) ?? "");
+  return match ? match[1]! : null;
+};
+
+/** When a member's open role began (carDtInicio); the latest when it's listed twice. Null without one. */
+const roleSince = (member: Json, role?: string) =>
+  asArray(member.depCargo)
+    .filter((r) => !str(r.carDtFim) && (role === undefined || str(r.carDes) === role))
+    .map((r) => day(r.carDtInicio))
+    .filter((d): d is string => d !== null)
+    .sort()
+    .at(-1) ?? null;
+
 /**
  * Still a member: the situation with no end date is an active one. Situations aren't
  * listed in date order, so this looks for the open one rather than the last.
@@ -81,38 +96,46 @@ const membersOf = (organ: unknown) => {
   return asArray(node.HistoricoComposicao ?? node.HistoricoComposicaoMesa);
 };
 
+export interface PositionDate {
+  title: string;
+  /** When the post began, from the file's carDtInicio; null when it gives none. */
+  since: string | null;
+}
+
 export interface Leadership {
   /** Official positions, most important first, e.g. "Líder do grupo parlamentar". */
   positions: string[];
+  /** The same positions with when each began. */
+  positionDates: PositionDate[];
   score: number;
 }
 
 export const parseLeadership = (data: unknown): Map<number, Leadership> => {
   const root = (data ?? {}) as Json;
-  const found = new Map<number, { positions: { title: string; weight: number }[]; extra: number }>();
+  const found = new Map<number, { positions: { title: string; weight: number; since: string | null }[]; extra: number }>();
   const entry = (id: number) => {
     let value = found.get(id);
     if (!value) found.set(id, (value = { positions: [], extra: 0 }));
     return value;
   };
-  const add = (member: Json, title: string, weight: number) => {
+  const add = (member: Json, title: string, weight: number, since: string | null) => {
     const id = int(member.depCadId);
-    if (id && !entry(id).positions.some((p) => p.title === title)) entry(id).positions.push({ title, weight });
+    if (id && !entry(id).positions.some((p) => p.title === title)) entry(id).positions.push({ title, weight, since });
   };
 
   for (const member of membersOf(root.ConferenciaLideres)) {
     if (isCurrentMember(member) && currentRoles(member).includes("Líder de Grupo Parlamentar")) {
-      add(member, "Líder do grupo parlamentar", WEIGHTS.groupLeader);
+      add(member, "Líder do grupo parlamentar", WEIGHTS.groupLeader, roleSince(member, "Líder de Grupo Parlamentar"));
     }
   }
   for (const member of membersOf(root.MesaAR)) {
     for (const role of currentRoles(member)) {
       const mesa = MESA_ROLES[role];
-      if (mesa) add(member, mesa.title, mesa.weight);
+      if (mesa) add(member, mesa.title, mesa.weight, roleSince(member, role));
     }
   }
   for (const member of membersOf(root.ComissaoPermanente)) {
-    if (isCurrentMember(member)) add(member, "Membro da Comissão Permanente", WEIGHTS.standingCommittee);
+    if (isCurrentMember(member)) add(member, "Membro da Comissão Permanente", WEIGHTS.standingCommittee, roleSince(member));
   }
   for (const committee of asArray(root.Comissoes)) {
     const name = str((committee.DetalheOrgao as Json | null)?.nomeSigla);
@@ -120,8 +143,8 @@ export const parseLeadership = (data: unknown): Map<number, Leadership> => {
     for (const member of membersOf(committee)) {
       if (!isCurrentMember(member)) continue;
       const roles = currentRoles(member);
-      if (roles.includes("Presidente")) add(member, `Presidente da ${name}`, WEIGHTS.committeePresident);
-      else if (roles.includes("Vice-Presidente")) add(member, `Vice-Presidente da ${name}`, WEIGHTS.committeeVicePresident);
+      if (roles.includes("Presidente")) add(member, `Presidente da ${name}`, WEIGHTS.committeePresident, roleSince(member, "Presidente"));
+      else if (roles.includes("Vice-Presidente")) add(member, `Vice-Presidente da ${name}`, WEIGHTS.committeeVicePresident, roleSince(member, "Vice-Presidente"));
       if (roles.includes("CGP")) {
         const id = int(member.depCadId);
         // Coordinating counts once, however many committees.
@@ -133,7 +156,14 @@ export const parseLeadership = (data: unknown): Map<number, Leadership> => {
   return new Map(
     [...found].map(([id, { positions, extra }]) => {
       const sorted = positions.sort((a, b) => b.weight - a.weight);
-      return [id, { positions: sorted.map((p) => p.title), score: sorted.reduce((sum, p) => sum + p.weight, 0) + extra }];
+      return [
+        id,
+        {
+          positions: sorted.map((p) => p.title),
+          positionDates: sorted.map((p) => ({ title: p.title, since: p.since })),
+          score: sorted.reduce((sum, p) => sum + p.weight, 0) + extra,
+        },
+      ];
     }),
   );
 };
@@ -152,9 +182,39 @@ export const importanceOf = (
   // Only the parliament's own positions are stored: the party leadership is added when served
   // (currentPositions), and to the score when seats are estimated (seatingImportance).
   const positions = leadership.get(deputy.id)?.positions ?? [];
+  const positionDates = leadership.get(deputy.id)?.positionDates ?? [];
   const score =
     (leadership.get(deputy.id)?.score ?? 0) +
     Math.min(deputy.pastLegislatures.length * WEIGHTS.perPastLegislature, WEIGHTS.maxSeniority) +
     (deputy.situation === "Efetivo Temporário" ? WEIGHTS.temporarySubstitute : 0);
-  return { positions, score };
+  return { positions, positionDates, score };
+};
+
+export interface PositionSince {
+  title: string;
+  since: string | null;
+  source: string | null;
+}
+
+/**
+ * When each of a deputy's current posts began, in the order of currentPositions. The party post
+ * from the curated list (its `since` and `sinceSource`); the parliament's posts from the stored
+ * dates, with the deputy's page as the source. A date never goes out without its source.
+ */
+export const positionSince = (
+  deputyId: number,
+  positions: readonly string[],
+  stored: readonly PositionDate[],
+  parliamentPage: string,
+): PositionSince[] => {
+  const leader = PARTY_LEADERS_LIST.flatMap((l) => [{ ...l, title: l.title }, ...(l.coLeaders ?? []).map((c) => ({ ...c, title: l.title }))]).find(
+    (l) => l.deputyId === deputyId,
+  );
+  return positions.map((title) => {
+    if (leader && title === leader.title) {
+      return leader.since && leader.sinceSource ? { title, since: leader.since, source: leader.sinceSource } : { title, since: null, source: null };
+    }
+    const since = stored.find((p) => p.title === title)?.since ?? null;
+    return since ? { title, since, source: parliamentPage } : { title, since: null, source: null };
+  });
 };
