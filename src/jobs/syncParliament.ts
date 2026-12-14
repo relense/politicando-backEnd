@@ -3,6 +3,7 @@ import { createDb } from "../db/client.js";
 import { createPoliteClient } from "../ingestion/politeClient.js";
 import { isSourceOutage } from "../ingestion/retry.js";
 import { fillInitiativeTexts } from "../parliament/initiativeText.js";
+import { initiativeSummarizerFromEnv, summarizeInitiatives } from "../parliament/initiativeSummary.js";
 import { storeFromEnv } from "../storage/objectStore.js";
 import { mirrorImages } from "../storage/mirrorImages.js";
 import { linkStoredArticles } from "../parliament/linkNews.js";
@@ -48,6 +49,10 @@ try {
   });
   // The open data no longer links each initiative's text: read it from the initiative's page.
   await step("initiativeTexts", () => fillInitiativeTexts(db, createPoliteClient()));
+  // «O que propõe» for initiatives whose text we now have (Claude Haiku; needs ANTHROPIC_API_KEY).
+  const summarizer = initiativeSummarizerFromEnv();
+  if (summarizer) await step("initiativeSummaries", () => summarizeInitiatives(db, { client: createPoliteClient(), summarizer }));
+  else console.warn("initiativeSummaries skipped: no ANTHROPIC_API_KEY");
   // Deputies', the Government's, the President's and the podcast's photos, copied to our CDN.
   const store = storeFromEnv();
   if (store) await step("cdnImages", () => mirrorImages(db, { client: createPoliteClient(), store }));

@@ -9,6 +9,8 @@ and it's served with `Cache-Control: public, max-age=31536000, immutable`.
 | `img/<sha256>.webp` | Photos from other sites we show: deputies (parlamento.pt), the Government (portugal.gov.pt), the President (presidencia.pt), podcast covers (Spotify). Shrunk to a WebP of at most 512×512 | For good |
 | `media/<sha256>.png\|jpg` | Images uploaded through `POST /publish/image` (blog covers) | For good |
 | `tmp/videos/<uuid>.mp4\|mov` | Studio's social videos (`POST /publish/video`) | 2 days (the bucket's lifecycle rule) |
+| `podcast/episodes/<uuid>.mp3` | The podcast's episodes, for our feed (`GET /podcast.xml`, `POST /publish/podcast`) | For good |
+| `podcast/cover-<hash>.jpg` | The show's 3000×3000 cover (`data/podcast/cover-3000.jpg`, uploaded on deploy) | For good |
 
 Not here: the website's own `public/` files, and news outlets' photos (`imageUrl` on articles
 and stories), which stay the outlets' own: we don't have the rights to copy them.

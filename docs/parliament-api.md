@@ -101,6 +101,11 @@ leaders) and the podcast's `imageUrl`: see `docs/cdn.md`.
   "committees": [{ "name": "Comissão de Agricultura e Pescas", "acronym": "CAPes",
                    "membership": "Suplente", "role": null }],
   "pastLegislatures": ["XVI", "XV"],
+  "positionDates": [                               // one per entry of `positions`, same titles, same order
+    { "title": "Secretário-Geral do Partido Socialista", "since": "2025-06-28", "source": "https://www.rtp.pt/…" },
+    { "title": "Líder do grupo parlamentar", "since": "2025-06-03", "source": "https://www.parlamento.pt/DeputadoGP/Paginas/Biografia.aspx?BID=2105" },
+    { "title": "Membro da Comissão Permanente", "since": null, "source": null }
+  ],
   "links": [                                       // from Wikidata, by the parliament's own ID; [] when none
     { "network": "Website", "url": "https://…" },  // order: Website, Wikipedia, X, Instagram, Facebook, Wikidata
     { "network": "Wikipedia", "url": "https://pt.wikipedia.org/wiki/…" },
@@ -111,6 +116,16 @@ leaders) and the podcast's `imageUrl`: see `docs/cdn.md`.
   "asOf": "2026-12-09T07:04:11.000Z"              // new: data as of the last parliament sync; null before the first
 }
 ```
+
+`positionDates` says since when each current post is held, with the source that gives the day:
+
+- The party post (Presidente, Secretário-Geral, Porta-voz…, co-leaders included): `since` and
+  `sinceSource` from the curated leaders list (`src/parties/leaders.ts`).
+- Group, Mesa and committee posts: the start date (`carDtInicio`) of the open post in the
+  parliament's "Composição dos Órgãos" file, with the deputy's page on parlamento.pt as `source`.
+- `since` and `source` are both `null` when no source gives the day: show the post alone. A date
+  never comes without its source.
+- The parliament's dates appear after the first parliament sync that has them.
 
 `birthDate` is the parliament's (null when it doesn't publish one). Each mandate change
 (suspension, resignation, end of mandate, return) is in the deputy's timeline on
@@ -306,8 +321,24 @@ Use it for topic chips. Then `GET /initiatives?topic=habitacao`.
 
 ## `GET /initiatives/:id`
 
-The summary above plus `legislature`, `articles` (the 10 latest news articles about it)
-and every vote:
+The summary above plus `legislature`, `articles` (the 10 latest news articles about it),
+`summary` («O que propõe», below) and every vote:
+
+```jsonc
+"summary": {                                      // null until there's a text to write it from
+  "text": "Propõe reconhecer a profissão de bombeiro como de risco e desgaste rápido, com acesso à aposentação antecipada sem penalização…",
+  "source": "https://app.parlamento.pt/webutils/docs/doc.pdf?path=…",   // the document it was written from (textUrl)
+  "generated": true,                              // written by AI: say so discreetly
+  "updatedAt": "2026-12-14"
+}
+```
+
+- `text`: two or three short neutral sentences in European Portuguese on what the initiative
+  proposes ("Propõe…", "Recomenda ao Governo…", "Dá assentimento…"), written by Claude Haiku
+  from the first pages of its official text. Nothing that isn't in the text; no judgement.
+- `null` while the initiative has no `textUrl` yet, or its text couldn't be read (a scan). The
+  daily parliament sync writes up to 150 a day, newest first.
+- No «Sumário» from the Diário da República yet: we don't read it.
 
 ```jsonc
 "votes": [{

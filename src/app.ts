@@ -35,6 +35,7 @@ import { editorialRoutes } from "./modules/editorial/routes.js";
 import { publishRoutes } from "./modules/editorial/publishApi.js";
 import { budgetRoutes } from "./modules/budget/routes.js";
 import { loadImage, mediaKey } from "./media/images.js";
+import { buildFeed } from "./podcast/feed.js";
 import type { ObjectStore } from "./storage/objectStore.js";
 import type { Revalidate } from "./revalidate.js";
 import { feedbackRoutes } from "./modules/feedback/routes.js";
@@ -264,6 +265,15 @@ export const buildApp = async ({
         .send(image.bytes);
     },
   );
+
+  // The podcast's own feed, for every podcast app. Its address must never change (src/podcast/feed.ts).
+  typed.get("/podcast.xml", { schema: { tags: ["podcast"], summary: "The podcast's RSS feed (Apple and Podcasting 2.0 tags)" } }, async (_request, reply) => {
+    if (!store) throw new ApiError(503, "storage_unavailable", "The podcast feed needs the CDN");
+    return reply
+      .header("Content-Type", "application/rss+xml; charset=utf-8")
+      .header("Cache-Control", "public, max-age=300")
+      .send(await buildFeed(db, store));
+  });
 
   // Render's health check: whether this process answers. It doesn't ask the database: when the
   // connections are all busy, a check that waits for one fails, Render restarts the API, and the
