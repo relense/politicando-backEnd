@@ -6,7 +6,7 @@ import { z } from "zod";
 import { audit } from "../../admin/sessions.js";
 import type { Db } from "../../db/client.js";
 import { budgetProposals, budgetSummaries, editorialPosts, podcastFeedEpisodes } from "../../db/schema.js";
-import { FEED_URL } from "../../podcast/feed.js";
+import { assignSlug, episodePageUrl, FEED_URL } from "../../podcast/feed.js";
 import { parseMarkdownPost, saveMarkdownPosts } from "../../editorial/markdownFiles.js";
 import { ApiError, notFound } from "../../errors.js";
 import multipart from "@fastify/multipart";
@@ -256,7 +256,12 @@ export const publishRoutes =
             imageUrl: z.url({ protocol: /^https$/ }).max(1000).optional().describe("The episode's own square cover, if not the show's"),
           }),
           response: {
-            200: z.object({ created: z.boolean(), feedUrl: z.string(), episode: episodeSchema }),
+            200: z.object({
+              created: z.boolean(),
+              feedUrl: z.string(),
+              pageUrl: z.string().describe("The episode's page on the site (www.politicando.pt/podcast/<slug>); never changes"),
+              episode: episodeSchema,
+            }),
             400: errorSchema, 401: errorSchema, 429: errorSchema, 503: errorSchema,
           },
         },
@@ -286,9 +291,10 @@ export const publishRoutes =
           .values(values)
           .onConflictDoUpdate({ target: podcastFeedEpisodes.guid, set: { ...values, updatedAt: new Date() } })
           .returning();
+        const slug = await assignSlug(db, guid);
         await audit(db, null, existing ? "podcast.api_update" : "podcast.api_publish", "podcast", guid);
         void revalidate(["podcast"]);
-        return { created: !existing, feedUrl: FEED_URL, episode: presentEpisode(saved!) };
+        return { created: !existing, feedUrl: FEED_URL, pageUrl: episodePageUrl(slug!), episode: presentEpisode(saved!) };
       },
     );
 

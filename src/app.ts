@@ -319,7 +319,7 @@ export const buildApp = async ({
       await api.register(seoRoutes(db, { cacheMs: warmCaches ? 10 * 60_000 : 0 }));
       await api.register(placeRoutes(db));
       await api.register(localOfficialRoutes(db));
-      await api.register(podcastRoutes(db));
+      await api.register(podcastRoutes(db, store));
       await api.register(budgetRoutes(db));
       await api.register(forumRoutes({ db, verifyRecaptcha, forumSecret, createLimitPerMinute: commentLimitPerMinute }));
       await api.register(caseRoutes(db));

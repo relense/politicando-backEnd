@@ -1,7 +1,9 @@
 import { XMLParser } from "fast-xml-parser";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
-import { coverKey, uploadCover } from "../src/podcast/feed.js";
+import { eq } from "drizzle-orm";
+import { podcastFeedEpisodes } from "../src/db/schema.js";
+import { coverKey, episodeSlug, fillEpisodeSlugs, uploadCover } from "../src/podcast/feed.js";
 import { createMemoryStore } from "../src/storage/objectStore.js";
 import { createTestDb, resetDb } from "./helpers.js";
 
@@ -126,5 +128,68 @@ describe("podcast feed", () => {
     await uploadCover(store);
     store.put = put;
     expect(puts).toBe(0);
+  });
+
+  it("makes each episode's page address from its day and title, once", () => {
+    expect(episodeSlug("14 dez. · Bruno Nunes sai do Chega, Educação em debate", new Date("2026-12-14T07:30:01Z"))).toBe(
+      "2026-12-14-bruno-nunes-sai-do-chega-educacao-em-debate",
+    );
+    // Lisbon's day, not UTC's.
+    expect(episodeSlug("Fim do ano", new Date("2026-06-30T23:30:00Z"))).toBe("2026-07-01-fim-do-ano");
+    expect(episodeSlug("Um título muito comprido que continua e continua por muitas palavras sem acabar nunca mais", new Date("2026-12-14T08:00:00Z"))).toBe(
+      "2026-12-14-um-titulo-muito-comprido-que-continua-e-continua-por-muitas",
+    );
+    expect(episodeSlug("···", new Date("2026-12-14T08:00:00Z"))).toBe("2026-12-14");
+  });
+
+  it("serves the episodes' pages, links them from the feed, and keeps each address", async () => {
+    const audioUrl = await uploadMp3(1000);
+    const published = (await post("/publish/podcast", { audioUrl, title: "14 dez. · Bruno Nunes sai do Chega", description: "<p>Resumo &amp; <a href=\"https://x.pt\">fonte</a>.</p>", durationSeconds: 300, guid: "a", publishedAt: "2026-12-14T07:30:00Z" })).json();
+    expect(published.pageUrl).toBe("https://www.politicando.pt/podcast/2026-12-14-bruno-nunes-sai-do-chega");
+    // Same title, same day: a different address.
+    await post("/publish/podcast", { audioUrl, title: "Bruno Nunes sai do Chega", description: "x", durationSeconds: 60, guid: "b", publishedAt: "2026-12-14T09:00:00Z" });
+    // A new title keeps the address.
+    const edited = (await post("/publish/podcast", { audioUrl, title: "Título novo", description: "<p>Resumo &amp; <a href=\"https://x.pt\">fonte</a>.</p>", durationSeconds: 300, guid: "a", publishedAt: "2026-12-14T07:30:00Z" })).json();
+    expect(edited.pageUrl).toBe(published.pageUrl);
+    // Scheduled: no page yet.
+    await post("/publish/podcast", { audioUrl, title: "Amanhã", description: "x", durationSeconds: 60, guid: "c", publishedAt: "2999-01-01T00:00:00Z" });
+
+    const list = await app.inject({ method: "GET", url: "/api/v2/podcast/episodes?limit=1" });
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toMatchObject({ total: 2, page: 1, limit: 1, feedUrl: "https://api.politicando.pt/podcast.xml" });
+    expect(list.json().items[0]).toMatchObject({ slug: "2026-12-14-bruno-nunes-sai-do-chega-2", title: "Bruno Nunes sai do Chega", aiGenerated: true });
+    expect(list.json().items[0].imageUrl).toBe(`https://cdn.test/${await coverKey()}`);
+
+    const page = (await app.inject({ method: "GET", url: "/api/v2/podcast/episodes/2026-12-14-bruno-nunes-sai-do-chega" })).json();
+    expect(page).toMatchObject({
+      title: "Título novo",
+      summary: "Resumo & fonte.",
+      descriptionHtml: '<p>Resumo &amp; <a href="https://x.pt">fonte</a>.</p>',
+      audioUrl,
+      audioBytes: 1000,
+      previous: null,
+      next: { slug: "2026-12-14-bruno-nunes-sai-do-chega-2", title: "Bruno Nunes sai do Chega" },
+    });
+    const scheduledSlug = (await db.select().from(podcastFeedEpisodes).where(eq(podcastFeedEpisodes.guid, "c")))[0]!.slug;
+    expect((await app.inject({ method: "GET", url: `/api/v2/podcast/episodes/${scheduledSlug}` })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/api/v2/podcast/episodes/nada" })).statusCode).toBe(404);
+
+    const { rss } = await feed();
+    expect(rss.channel.link).toBe("https://www.politicando.pt/podcast");
+    expect(rss.channel.item.map((i: { link: string }) => i.link)).toEqual([
+      "https://www.politicando.pt/podcast/2026-12-14-bruno-nunes-sai-do-chega-2",
+      "https://www.politicando.pt/podcast/2026-12-14-bruno-nunes-sai-do-chega",
+    ]);
+  });
+
+  it("gives episodes published before page addresses existed one on deploy", async () => {
+    await db.insert(podcastFeedEpisodes).values([
+      { guid: "old", title: "18 nov. · Primeiro", description: "x", publishedAt: new Date("2026-11-18T11:00:00Z"), durationSeconds: 60, audioUrl: "https://cdn.test/podcast/episodes/a.mp3", audioBytes: 1 },
+      { guid: "new", title: "19 nov. · Segundo", description: "x", publishedAt: new Date("2026-11-19T11:00:00Z"), durationSeconds: 60, audioUrl: "https://cdn.test/podcast/episodes/b.mp3", audioBytes: 1 },
+    ]);
+    expect(await fillEpisodeSlugs(db)).toBe(2);
+    expect(await fillEpisodeSlugs(db)).toBe(0);
+    const rows = await db.select({ guid: podcastFeedEpisodes.guid, slug: podcastFeedEpisodes.slug }).from(podcastFeedEpisodes);
+    expect(Object.fromEntries(rows.map((r) => [r.guid, r.slug]))).toEqual({ old: "2026-11-18-primeiro", new: "2026-11-19-segundo" });
   });
 });

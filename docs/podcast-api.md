@@ -105,6 +105,47 @@ Without `q`, the response is as below.
 
 The page is cached by the frontend; an hourly revalidation matches how often this changes.
 
+## Episode pages: `GET /api/v2/podcast/episodes` and `GET /api/v2/podcast/episodes/:slug`
+
+Our own feed's episodes (below), for the site's pages **`/podcast`** (the list) and
+**`/podcast/[slug]`** (one episode). Each `<item>` of the feed links to its page, and podcast apps
+show that link. A new episode is here the moment Studio publishes it; scheduled ones only once
+they're out. Public, `Cache-Control: public, max-age=60`; publishing revalidates the `podcast` tag.
+
+`GET /api/v2/podcast/episodes?page=1&limit=20` (limit 1–100):
+
+```jsonc
+{
+  "feedUrl": "https://api.politicando.pt/podcast.xml",   // for a «Subscrever (RSS)» link
+  "items": [
+    {
+      "slug": "2026-12-14-bruno-nunes-sai-do-chega",       // never changes, even if the title does
+      "url": "https://www.politicando.pt/podcast/2026-12-14-bruno-nunes-sai-do-chega",  // canonical
+      "title": "14 dez. · Bruno Nunes sai do Chega, …",
+      "summary": "Plain text, up to ~300 characters…",
+      "publishedAt": "2026-12-14T07:30:01.000Z",
+      "durationSeconds": 312,
+      "episodeNumber": 19,                                 // or null
+      "imageUrl": "https://cdn.politicando.pt/podcast/cover-….jpg",  // its own cover, else the show's
+      "audioUrl": "https://cdn.politicando.pt/podcast/episodes/….mp3", // for <audio>; seeking works
+      "audioBytes": 4012345,
+      "aiGenerated": true, "syntheticVoice": true, "humanReviewed": false
+    }
+  ],
+  "total": 19, "page": 1, "limit": 20
+}
+```
+
+`GET /api/v2/podcast/episodes/:slug`: the same fields, plus
+
+- `descriptionHtml`: the show notes with links to the sources. HTML: sanitize it before
+  rendering (`p`, `a`, `ul`, `ol`, `li`, `strong`, `em`, `br`).
+- `previous` / `next`: `{ slug, title } | null`, the episodes before and after.
+- 404 `not_found` for an unknown slug or an episode not out yet.
+
+The slug is the day it came out (Lisbon) and the title's words, without the title's own date
+prefix; a second episode with the same day and title gets `-2`. Set once when published.
+
 ## Our own feed: `GET https://api.politicando.pt/podcast.xml`
 
 RSS 2.0 with Apple's (`itunes:`) and Podcasting 2.0's (`podcast:`) tags, for podcast apps, not
