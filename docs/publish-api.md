@@ -78,13 +78,43 @@ curl -X POST https://api.politicando.pt/api/v2/publish/image \
   -H "Authorization: Bearer $PUBLISH_API_KEY" -H "Content-Type: image/png" --data-binary @capa.png
 ```
 
-- 200 `{ "url": "https://api.politicando.pt/media/<sha256>.png", "created": true }`. Put the
-  `url` in the article's `cover:` field.
+- 200 `{ "url": "https://cdn.politicando.pt/media/<sha256>.png", "created": true }`. Put the
+  `url` in the article's `cover:` field. If the CDN is down at that moment, the URL is
+  `https://api.politicando.pt/media/<sha256>.png` instead: it works too, and redirects to the
+  CDN once the image is copied there (every deploy copies what's missing).
 - **The same file always gets the same URL** (it's named by its content), so uploading it again
   just answers `created: false`.
 - The URL is permanent and public, served with a year-long cache.
 - Errors: 401 `invalid_key`; 400 `invalid_image` (not a PNG or JPG, judged by its bytes); 413
   `too_large`; 429 past 30 a minute.
+
+## `POST /api/v2/publish/video`: a social video (kept 2 days)
+
+Same header. For Studio's posts on Instagram and Facebook, which download the video from a
+public address when it's published. The video goes straight to the CDN; the API never sees it.
+
+1. Ask for an upload address, with the video's type (`video/mp4` or `video/quicktime`):
+
+   ```sh
+   curl -X POST https://api.politicando.pt/api/v2/publish/video \
+     -H "Authorization: Bearer $PUBLISH_API_KEY" -H "Content-Type: application/json" \
+     -d '{"contentType":"video/mp4"}'
+   ```
+
+   200 `{ "uploadUrl": "https://….r2.cloudflarestorage.com/…", "url": "https://cdn.politicando.pt/tmp/videos/<uuid>.mp4", "uploadBefore": "…", "deleteAfter": "…" }`
+
+2. PUT the file to `uploadUrl` within an hour, as the raw body, with the same Content-Type:
+
+   ```sh
+   curl -X PUT "$UPLOAD_URL" -H "Content-Type: video/mp4" --data-binary @reel.mp4
+   ```
+
+3. Give `url` to Meta. It's public until `deleteAfter` (the bucket deletes everything in `tmp/`
+   2 days after upload), so publish within that time. It's not an archive: keep your own copy.
+
+- Up to 5 GB per file (R2's limit for one PUT).
+- Errors: 401 `invalid_key`; 400 for another type; 503 `storage_unavailable` when the API has no
+  R2 settings; 429 past 30 a minute.
 
 ## State Budget summaries ("O que muda")
 

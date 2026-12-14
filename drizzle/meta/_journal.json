@@ -498,6 +498,13 @@
       "when": 1797246043313,
       "tag": "0070_initiative_text_checked",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797270059880,
+      "tag": "0071_cdn_images",
+      "breakpoints": true
     }
   ]
 }

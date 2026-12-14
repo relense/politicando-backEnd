@@ -29,7 +29,8 @@ a new one shows here within the hour after it goes live on Spotify (episodes com
 - The source is Spotify's show page, not an RSS feed (we don't have the show's feed), so
   `spotifyUrl` is always the exact episode, and `episodeNumber` is `null`: Spotify doesn't
   number episodes.
-- `imageUrl` is always on **`i.scdn.co`** (Spotify's image server): that's the host to allow.
+- `imageUrl` is our CDN copy (`cdn.politicando.pt`), or Spotify's (`i.scdn.co`) for a day or so
+  after a new episode, until it's copied. Allow both hosts (`docs/cdn.md`).
 - Public, with the normal rate limit.
 
 ## `GET /api/v2/podcast`

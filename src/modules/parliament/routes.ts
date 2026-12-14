@@ -17,13 +17,11 @@ import { errorSchema } from "../shared.js";
 import { initiativePageUrl } from "../../parliament/initiativeText.js";
 import { byDeputies, countVote } from "../../parliament/voteBar.js";
 import { seatsOnDate, votedInitiatives } from "./votesCache.js";
+import { cdnImages, deputyPhoto } from "../../storage/mirrorImages.js";
 
 const MAX_POSTGRES_INT = 2_147_483_647;
 const idParams = z.object({ id: z.coerce.number().int().positive().max(MAX_POSTGRES_INT) });
 
-/** Official portrait. Large (often 0.5 MB), so load it only when a deputy is opened. */
-export const photoUrl = (id: number) =>
-  `https://app.parlamento.pt/webutils/getimage.aspx?id=${id}&type=deputado`;
 
 const partySchema = z.object({ slug: z.string(), acronym: z.string(), name: z.string() });
 const statusSchema = z.enum(["approved", "rejected", "in_progress", "withdrawn"]);
@@ -397,6 +395,7 @@ export const parliamentRoutes =
           .where(eq(initiatives.legislature, SEAT_MAP_LEGISLATURE))
           .groupBy(initiatives.status);
         const bySeat = new Map(rows.filter((r) => r.seat !== null).map((r) => [r.seat, r]));
+        const photos = await cdnImages(db);
 
         return {
           legislature: SEAT_MAP_LEGISLATURE,
@@ -429,7 +428,7 @@ export const parliamentRoutes =
               return { group, party: (slug && partyBySlug.get(slug)) || null, seats: rows.filter((r) => r.group === group).length };
             })
             .filter((g) => g.seats > 0),
-          deputies: rows.map((row) => ({ ...row, photoUrl: photoUrl(row.id) })),
+          deputies: rows.map((row) => ({ ...row, photoUrl: deputyPhoto(photos, row.id) })),
           initiativeCounts: {
             approved: 0, rejected: 0, in_progress: 0, withdrawn: 0,
             ...Object.fromEntries(counts.map((c) => [c.status, c.total])),
@@ -529,7 +528,7 @@ export const parliamentRoutes =
         return {
           ...deputy,
           asOf: await parliamentAsOf(db),
-          photoUrl: photoUrl(deputy.id),
+          photoUrl: deputyPhoto(await cdnImages(db), deputy.id),
           partyInfo:
             deputy.party && partyAcronym && partyName
               ? { slug: deputy.party, acronym: partyAcronym, name: partyName }

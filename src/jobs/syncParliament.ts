@@ -3,6 +3,8 @@ import { createDb } from "../db/client.js";
 import { createPoliteClient } from "../ingestion/politeClient.js";
 import { isSourceOutage } from "../ingestion/retry.js";
 import { fillInitiativeTexts } from "../parliament/initiativeText.js";
+import { storeFromEnv } from "../storage/objectStore.js";
+import { mirrorImages } from "../storage/mirrorImages.js";
 import { linkStoredArticles } from "../parliament/linkNews.js";
 import { createOpenDataClient } from "../parliament/openData.js";
 import { syncParliament } from "../parliament/sync.js";
@@ -46,13 +48,18 @@ try {
   });
   // The open data no longer links each initiative's text: read it from the initiative's page.
   await step("initiativeTexts", () => fillInitiativeTexts(db, createPoliteClient()));
+  // Deputies', the Government's, the President's and the podcast's photos, copied to our CDN.
+  const store = storeFromEnv();
+  if (store) await step("cdnImages", () => mirrorImages(db, { client: createPoliteClient(), store }));
+  else console.warn("cdnImages skipped: no R2_* settings, so photos keep their source addresses");
   // New initiatives and deputies can match news the scanner already stored.
   const since = new Date(Date.now() - RELINK_DAYS * 24 * 60 * 60 * 1000);
   await step("relinked", () => linkStoredArticles(db, { since }));
   // "Passa ou chumba?": settle what the new votes decided, and tell the readers.
   await step("predictions", () => resolvePredictions(db));
   await step("voteRounds", () => openVoteRounds(db));
-  await step("revalidate", () => createRevalidator()(["parliament", "predictions", "news"]));
+  // Photos show on the people, Government and podcast pages too.
+  await step("revalidate", () => createRevalidator()(["parliament", "predictions", "news", ...(store ? (["government", "podcast"] as const) : [])]));
 } finally {
   await pool.end();
 }

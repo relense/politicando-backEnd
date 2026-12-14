@@ -8,6 +8,7 @@ import { biographyFacts, currentPresident, presidentOn } from "../../presidency/
 import { articleColumns, articleSchema, visibleArticle } from "../articles/routes.js";
 import { initiativeColumns, initiativeSummarySchema, summarizeInitiatives } from "../parliament/routes.js";
 import { errorSchema } from "../shared.js";
+import { cdnImages } from "../../storage/mirrorImages.js";
 
 const LATEST = 10;
 
@@ -150,7 +151,7 @@ export const presidencyRoutes =
             termStart: president.termStart,
             bio: president.bio,
             ...biographyFacts(president.bio),
-            photoUrl: president.photoUrl,
+            photoUrl: (await cdnImages(db))(president.photoUrl),
             url: "https://www.presidencia.pt/presidente-da-republica/o-presidente/biografia/",
           },
           legislation: { ...counts, latestVetoes, latestPromulgated, pendingNow, allTime: { ...allTime, byPresident } },

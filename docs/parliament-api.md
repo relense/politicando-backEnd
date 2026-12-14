@@ -60,7 +60,7 @@ One call with everything the hemicycle needs.
       "seatEstimated": true,                       // seat estimated by importance, not official
       "positions": ["Líder do grupo parlamentar"], // official posts, most important first
       "parliamentRole": null,                      // e.g. "Vice-Presidente"
-      "photoUrl": "https://app.parlamento.pt/webutils/getimage.aspx?id=7341&type=deputado"
+      "photoUrl": "https://cdn.politicando.pt/img/3f9a….webp"
     }
   ],
   "initiativeCounts": { "approved": 620, "rejected": 853, "in_progress": 859, "withdrawn": 29 }
@@ -78,8 +78,11 @@ How to draw it:
 - `gender`: `"M"`, `"F"` or `null`, from the parliament's records (every deputy has it). Use
   it for "Deputado" / "Deputada", "eleito" / "eleita".
 
-**Photos are big** (often 0.5 MB each, served by parlamento.pt). Load a photo only
-when a deputy is hovered or opened, never all 230 at once.
+**Photos** come from our CDN (`https://cdn.politicando.pt/img/<hash>.webp`): parlamento.pt's
+portrait shrunk to a WebP of at most 512 px (~20 KB), cached for a year. A photo that hasn't been
+copied yet (a new deputy, the day they appear) is still parlamento.pt's address, a slow ~0.5 MB
+PNG: handle both. The same goes for every person's `photoUrl` (Government, President, party
+leaders) and the podcast's `imageUrl`: see `docs/cdn.md`.
 
 ## `GET /deputies/:id`
 
