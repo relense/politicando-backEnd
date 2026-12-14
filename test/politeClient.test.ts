@@ -45,7 +45,8 @@ describe("politeClient", () => {
 
   it.each([
     ["refused", [403, ""] as [number, string], "blocked"],
-    ["failing", [500, ""] as [number, string], "blocked"],
+    // A server error (a site down for maintenance) is an outage, not a refusal: try again later.
+    ["failing", [503, ""] as [number, string], "unavailable"],
     // Network trouble isn't a refusal: stay out, but try again on a later run.
     ["unreachable", new Error("network"), "unavailable"],
   ])("stays out when robots.txt is %s", async (_name, route, status) => {

@@ -5,6 +5,7 @@ import { articleDeputies, articleInitiatives, deputies } from "../src/db/schema.
 import { linkStoredArticles } from "../src/parliament/linkNews.js";
 import { SEATS } from "../src/parliament/seatMap.js";
 import { rowOfSeat, seatsFrontToBack } from "../src/parliament/seating.js";
+import { recountPartySeats } from "../src/parliament/reseat.js";
 import { syncParliament } from "../src/parliament/sync.js";
 import { createTestDb, insertArticle, resetDb } from "./helpers.js";
 import { chamber, event, initiative, initiativesFile, loaderFor, vote } from "./parliamentFixtures.js";
@@ -147,6 +148,17 @@ describe("deputies outside any group (não inscritos)", () => {
     const { seedParties } = await import("../src/db/seed.js");
     await seedParties(db);
     expect(((await get("/parties")).body as { slug: string; assemblySeats: number }[]).find((p) => p.slug === "chega")!.assemblySeats).toBe(59);
+  });
+
+  it("recounts a party's seats from the stored deputies on deploy, when the sync couldn't run", async () => {
+    const [leaving] = await db.select({ id: deputies.id }).from(deputies).where(eq(deputies.parliamentaryGroup, "CH")).limit(1);
+    // A deputy stored as não inscrito, with the party's count still the old one.
+    await db.update(deputies).set({ parliamentaryGroup: "Ninsc", partyId: null }).where(eq(deputies.id, leaving!.id));
+    expect(await recountPartySeats(db, "2026-12-14")).toBe(1);
+    const parties = (await get("/parties")).body as { slug: string; assemblySeats: number; seatsAsOf: string }[];
+    expect(parties.find((p) => p.slug === "chega")).toMatchObject({ assemblySeats: 59, seatsAsOf: "2026-12-14" });
+    // Nothing else is off, so a second deploy changes nothing.
+    expect(await recountPartySeats(db, "2026-12-15")).toBe(0);
   });
 });
 
@@ -294,9 +306,42 @@ describe("GET /initiatives", () => {
         deputies: [{ id: 7341, name: "Francisco César", party: "ps" }],
         other: null,
       },
-      lastVote: { date: "2025-10-01", phase: "Votação final global", result: "Aprovado", unanimous: false },
+      lastVote: {
+        date: "2025-10-01", phase: "Votação final global", result: "Aprovado", unanimous: false,
+        // Each list with the deputies behind each entry, most first.
+        favor: [{ party: "psd", count: null, deputies: 89 }, { party: "ps", count: 3, deputies: 3 }],
+        against: [{ party: "chega", count: null, deputies: 60 }],
+        abstention: [{ party: "ps", count: null, deputies: 55 }, { party: "pcp", count: null, deputies: 3 }],
+        absent: [],
+      },
     });
     expect(body.items[0]).toMatchObject({ authors: { parties: [], deputies: [], other: "Governo" }, lastVote: null });
+  });
+
+  it("counts each group's deputies on the day of the vote, and leaves unknown groups at null", async () => {
+    const deputiesFile = chamber();
+    const cesar = deputiesFile.Deputados.find((d) => d.DepCadId === 7341)!;
+    cesar.DepGP = [
+      { gpSigla: "PCP", gpDtInicio: "2025-06-03", gpDtFim: "2025-09-30" },
+      { gpSigla: "PS", gpDtInicio: "2025-10-01", gpDtFim: null },
+    ] as typeof cesar.DepGP;
+    const switched = initiative(6, "Votada antes da mudança", [
+      event("Entrada", "2025-07-05"),
+      event("Votação na generalidade", "2025-09-15", [vote("v6", "Aprovado", "A Favor: <I>PCP</I>, <I>XYZ</I><BR>Contra:<I>PS</I>")]),
+    ]);
+    await syncParliament(db, loaderFor({ deputies: deputiesFile, initiatives: [...initiativesFile(), switched] }));
+
+    const { body } = await get("/initiatives?q=mudan%C3%A7a");
+    // On 15 September César still sat for PCP: 4 there, 57 in PS. XYZ isn't a group we know.
+    expect(body.items[0].lastVote).toMatchObject({
+      favor: [{ party: "pcp", count: null, deputies: 4 }, { party: "XYZ", count: null, deputies: null }],
+      against: [{ party: "ps", count: null, deputies: 57 }],
+    });
+    // A later vote counts him in PS again.
+    expect((await get("/initiatives/1")).body.votes[1].abstention).toEqual([
+      { party: "ps", count: null, deputies: 55 },
+      { party: "pcp", count: null, deputies: 3 },
+    ]);
   });
 
   it("filters by status, party, deputy and type", async () => {
@@ -386,9 +431,10 @@ describe("GET /initiatives/:id", () => {
     expect(body.votes).toHaveLength(2);
     expect(body.votes[1]).toEqual({
       id: "v2", date: "2025-10-01", phase: "Votação final global", result: "Aprovado", unanimous: false,
-      favor: [{ party: "psd", count: null }, { party: "ps", count: 3 }],
-      against: [{ party: "chega", count: null }],
-      abstention: [{ party: "ps", count: null }, { party: "pcp", count: null }],
+      favor: [{ party: "psd", count: null, deputies: 89 }, { party: "ps", count: 3, deputies: 3 }],
+      against: [{ party: "chega", count: null, deputies: 60 }],
+      // The rest of PS: its 58 seats less the 3 who voted for.
+      abstention: [{ party: "ps", count: null, deputies: 55 }, { party: "pcp", count: null, deputies: 3 }],
       absent: [],
       named: [{ name: "Pedro Vaz", group: "PS", position: "favor" }],
     });

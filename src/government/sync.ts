@@ -3,6 +3,7 @@ import type { Db } from "../db/client.js";
 import { overwriteAll } from "../db/upsert.js";
 import { deputies, governmentMembers, governmentPositions, governments } from "../db/schema.js";
 import type { FetchResult } from "../ingestion/politeClient.js";
+import { SourceUnavailableError } from "../ingestion/retry.js";
 import { GOVERNMENTS } from "./history.js";
 import {
   PORTAL_ORIGIN,
@@ -69,6 +70,7 @@ export const matchDeputy = (
 export const syncGovernment = async (db: Db, source: GovernmentSource) => {
   const warnings: string[] = [];
   const sitemap = await source.get(PORTAL_SITEMAP);
+  if (sitemap.status === "unavailable") throw new SourceUnavailableError(`The portal is unavailable: ${sitemap.reason}`);
   if (sitemap.status !== "ok") throw new Error(`Could not read the portal's sitemap: ${sitemap.reason}`);
   const found = parseSitemap(sitemap.body);
   if (!found) throw new Error("The portal's sitemap lists no government pages");

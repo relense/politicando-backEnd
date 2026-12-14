@@ -6,7 +6,7 @@ import { importArchive } from "../elections/archive/index.js";
 import { importContentPosts } from "../editorial/markdownFiles.js";
 import { PARTY_DEFINITIONS, SEATS_AS_OF } from "../matching/parties.js";
 import { importLocalElectedFiles } from "../places/localElected.js";
-import { reseatDeputies } from "../parliament/reseat.js";
+import { recountPartySeats, reseatDeputies } from "../parliament/reseat.js";
 import { syncLocalOfficials } from "../places/localOfficials.js";
 import { createDb, type Db } from "./client.js";
 import { createRevalidator } from "../revalidate.js";
@@ -45,8 +45,10 @@ export const seed = async (db: Db) => {
   console.log(`Seeded ${PARTY_DEFINITIONS.length} parties`);
   // A party leader changed in src/parties/leaders.ts sits in front from this deploy on (estimated seats only).
   const reseated = await reseatDeputies(db);
-  console.log(JSON.stringify({ reseated }));
-  if (reseated.moved > 0) await createRevalidator()(["parliament"]);
+  // Party seats from the deputies already stored, in case the parliament sync couldn't run since a change.
+  const recounted = await recountPartySeats(db, new Date().toISOString().slice(0, 10));
+  console.log(JSON.stringify({ reseated, recounted }));
+  if (reseated.moved > 0 || recounted > 0) await createRevalidator()(["parliament"]);
   // Cheap, and keeps local officials in step with the election data after each deploy.
   console.log(JSON.stringify(await syncLocalOfficials(db)));
   // Names of everyone elected locally (data/*-eleitos.json); does nothing unless a file changed.

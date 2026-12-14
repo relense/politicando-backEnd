@@ -6,6 +6,7 @@ import { GOVERNMENT_ALIASES } from "../src/government/aliases.js";
 import { matchNames } from "../src/matching/matchParties.js";
 import { linkStoredArticles } from "../src/parliament/linkNews.js";
 import { syncParliament } from "../src/parliament/sync.js";
+import { isSourceOutage } from "../src/ingestion/retry.js";
 import { createTestDb, insertArticle, resetDb } from "./helpers.js";
 import { loaderFor } from "./parliamentFixtures.js";
 
@@ -221,6 +222,12 @@ describe("syncGovernment", () => {
     const pages = portal();
     for (const slug of MINISTRIES.slice(0, 5)) delete pages[`/pt/gc25/area-de-governo/${slug}`];
     await expect(syncGovernment(db, sourceFor(pages))).rejects.toThrow(/refusing/);
+  });
+
+  it("reports a portal down for maintenance as an outage, not a failure", async () => {
+    const down: GovernmentSource = { get: async () => ({ status: "unavailable", reason: "robots.txt unreachable" }) };
+    const error = await syncGovernment(db, down).catch((e: unknown) => e);
+    expect(isSourceOutage(error)).toBe(true);
   });
 
   it("keeps posts it couldn't re-read, and drops removed ones only after a full read", async () => {

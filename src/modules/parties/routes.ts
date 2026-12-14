@@ -9,7 +9,7 @@ import { ASOF_DESCRIPTION, parliamentAsOf } from "../../parliament/asOf.js";
 import { DECIDING_VOTES } from "../../parliament/parse.js";
 import { partyVote } from "../../parliament/partyVotes.js";
 import { LEADERS_AS_OF, PARTY_LEADERS_LIST } from "../../parties/leaders.js";
-import { initiativeColumns, initiativeSummarySchema, photoUrl, withPlain } from "../parliament/routes.js";
+import { initiativeColumns, initiativeSummarySchema, photoUrl, summarizeInitiatives } from "../parliament/routes.js";
 import { fromVotes, votedInitiatives } from "../parliament/votesCache.js";
 import { errorSchema } from "../shared.js";
 
@@ -365,7 +365,7 @@ export const partyRoutes =
         const pageItems = matching.slice((page - 1) * limit, page * limit);
         const ids = [...new Set(pageItems.map((i) => i.initiative))];
         const summaries = new Map(
-          (ids.length ? await db.select(initiativeColumns).from(initiatives).where(and(inArray(initiatives.id, ids))) : []).map((r) => [r.id, withPlain(r)]),
+          (await summarizeInitiatives(db)(ids.length ? await db.select(initiativeColumns).from(initiatives).where(and(inArray(initiatives.id, ids))) : [])).map((r) => [r.id, r]),
         );
 
         return {
