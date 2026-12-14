@@ -1,6 +1,7 @@
 import { gt, sql } from "drizzle-orm";
 import type { Db } from "../../db/client.js";
-import { type InitiativeStatus, type VoteRecord, initiatives } from "../../db/schema.js";
+import { type InitiativeStatus, type VoteRecord, deputies, initiatives } from "../../db/schema.js";
+import { type RosterDeputy, seatCounter } from "../../parliament/voteBar.js";
 import { createVersionedCache } from "../contracts/cache.js";
 
 /*
@@ -61,3 +62,15 @@ export const votedInitiatives = (db: Db) =>
 
 /** Something worked out from the votes, kept as long as they don't change. Shared: don't change it. */
 export const fromVotes = <T>(db: Db, key: string, compute: () => Promise<T>) => cacheFor(db).get(key, compute) as Promise<T>;
+
+/**
+ * Seats per group on a vote's date (src/parliament/voteBar.ts), from every deputy of the legislature.
+ * Their groups and sitting periods change only in the parliament sync, which rewrites the
+ * initiatives too, so this is kept with the votes.
+ */
+export const seatsOnDate = (db: Db) =>
+  fromVotes(db, "seats-on-date", async () =>
+    seatCounter(
+      (await db.select({ sitting: deputies.sittingPeriods, groups: deputies.groupPeriods }).from(deputies)) as RosterDeputy[],
+    ),
+  );

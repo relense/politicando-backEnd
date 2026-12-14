@@ -2,6 +2,7 @@ import { loadDatabaseConfig } from "../config.js";
 import { createDb } from "../db/client.js";
 import { syncGovernment } from "../government/sync.js";
 import { createPoliteClient } from "../ingestion/politeClient.js";
+import { isSourceOutage } from "../ingestion/retry.js";
 import { linkStoredArticles } from "../parliament/linkNews.js";
 import { syncWikidataLinks } from "../people/wikidata.js";
 import { syncPresidency } from "../presidency/sync.js";
@@ -51,6 +52,11 @@ try {
       for (const warning of stats.warnings) console.warn(`${name} warning: ${warning}`);
       console.log(JSON.stringify({ [name]: { ...stats, warnings: stats.warnings.length } }));
     } catch (error) {
+      // The site down (portugal.gov.pt has maintenance windows): tomorrow's run tries again, so it isn't a failed run.
+      if (isSourceOutage(error)) {
+        console.warn(`${name} sync skipped, the source is unavailable: ${error instanceof Error ? error.message : String(error)}`);
+        continue;
+      }
       console.error(`${name} sync failed:`, error);
       process.exitCode = 1;
     }

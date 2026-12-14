@@ -6,7 +6,7 @@ import { articles, initiatives, presidents } from "../../db/schema.js";
 import { notFound } from "../../errors.js";
 import { biographyFacts, currentPresident, presidentOn } from "../../presidency/presidents.js";
 import { articleColumns, articleSchema, visibleArticle } from "../articles/routes.js";
-import { initiativeColumns, initiativeSummarySchema, withPlain } from "../parliament/routes.js";
+import { initiativeColumns, initiativeSummarySchema, summarizeInitiatives } from "../parliament/routes.js";
 import { errorSchema } from "../shared.js";
 
 const LATEST = 10;
@@ -79,7 +79,7 @@ export const presidencyRoutes =
             .where(where)
             .orderBy(sql`${dateOf(field)} desc nulls last`, desc(initiatives.id))
             .limit(LATEST)
-            .then((rows) => rows.map(withPlain));
+            .then(summarizeInitiatives(db));
         const [latestVetoes, latestPromulgated, pendingNow] = await Promise.all([
           list(inTerm("vetoedAt"), "vetoedAt"),
           list(inTerm("promulgatedAt"), "promulgatedAt"),

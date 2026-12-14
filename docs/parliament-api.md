@@ -148,8 +148,13 @@ Query: `status` (`approved` | `in_progress` | `rejected` | `withdrawn`), `party`
     "deputies": [],                                // [{ id, name, party }]
     "other": "Governo"                             // or a regional assembly, citizens...
   },
-  "lastVote": { "date": "2025-11-28", "phase": "Votação final global",
-                "result": "Aprovado", "unanimous": false },  // null if never voted
+  "lastVote": {                                    // null if never voted
+    "date": "2025-11-28", "phase": "Votação final global", "result": "Aprovado", "unanimous": false,
+    "favor":      [{ "party": "psd", "count": null, "deputies": 89 }, { "party": "cds-pp", "count": null, "deputies": 2 }],
+    "against":    [{ "party": "chega", "count": null, "deputies": 60 }, { "party": "ps", "count": 1, "deputies": 1 }],
+    "abstention": [{ "party": "ps", "count": null, "deputies": 57 }],
+    "absent": []
+  },
   "presidency": {                                  // null until parliament sends it to Belém
     "status": "promulgated",                       // pending | promulgated | vetoed
     "sentAt": "2025-12-18", "promulgatedAt": "2025-12-22", "vetoedAt": null,
@@ -164,6 +169,21 @@ Query: `status` (`approved` | `in_progress` | `rejected` | `withdrawn`), `party`
   }
 }
 ```
+
+`lastVote` is the latest vote, with the same lists as `votes` on `GET /initiatives/:id` (below),
+each entry with `deputies`, how many deputies it stands for, so the vote can be drawn as one bar:
+
+- `count` when the record gives one ("1 PS deputy voted against").
+- For a whole group (`count: null`): the group's deputies sitting on the day of the vote, less
+  those of its deputies listed elsewhere in the same vote. Above, PS had 58: 1 against, 57 abstained.
+  Someone who changed group counts with the group they sat for that day.
+- `null` when it isn't known: a group we have no seats for that day, or a record that lists one
+  group whole under two positions. Leave the bar out then and show the acronyms only.
+- Within each list, most deputies first (`null` last).
+- A unanimous vote recorded without a breakdown has empty lists: show "Unanimidade".
+
+These are the deputies a group had, not a head count of who was in the room: the parliament
+doesn't record absences one by one.
 
 `presidency` is the President's decision, taken from the parliament's own stages. Status
 is the latest: a law that was vetoed, passed again by parliament and then promulgated
@@ -278,9 +298,9 @@ and every vote:
 "votes": [{
   "id": "182922", "date": "2026-09-25", "phase": "Votação na generalidade",
   "result": "Rejeitado", "unanimous": false,
-  "favor":      [{ "party": "ps", "count": 1 }, { "party": "livre", "count": null }],
-  "against":    [{ "party": "psd", "count": null }],
-  "abstention": [{ "party": "ps", "count": null }],
+  "favor":      [{ "party": "ps", "count": 1, "deputies": 1 }, { "party": "livre", "count": null, "deputies": 6 }],
+  "against":    [{ "party": "psd", "count": null, "deputies": 89 }],
+  "abstention": [{ "party": "ps", "count": null, "deputies": 57 }],
   "absent": [],                                    // groups recorded as absent
   "named": [{ "name": "Pedro Delgado Alves", "group": "PS", "position": "favor" }]
 }]
@@ -293,6 +313,7 @@ and every vote:
   them out yourself.
 - `party` is our slug, or the parliament's acronym for groups we don't list
   (e.g. independents, `Ninsc`).
+- `deputies` is worked out as on `lastVote` (above). Here the lists keep the record's order.
 
 ## `GET /deputies/:id/votes`
 

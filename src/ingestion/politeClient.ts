@@ -152,8 +152,10 @@ export const createPoliteClient = ({
         if (fetched.location !== null) return denyAll;
         const { status } = fetched;
         const body = decodeBody(fetched.bytes, fetched.contentType);
-        // 401/403 and server errors mean we can't tell what's allowed, so stay out.
-        if (status === 401 || status === 403 || status >= 500) return denyAll;
+        // 401/403: refused, so stay out. A server error (a site down for maintenance answers 503
+        // everywhere): we can't tell what's allowed, so stay out too, but as an outage, tried again later.
+        if (status === 401 || status === 403) return denyAll;
+        if (status >= 500) return "unavailable";
         const parsed = robotsParser(robotsUrl, status === 200 ? body : "");
         const crawlDelayMs = (parsed.getCrawlDelay(USER_AGENT) ?? 0) * 1000;
         return {

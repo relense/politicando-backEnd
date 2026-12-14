@@ -14,7 +14,8 @@ import { SEAT_MAP_HEIGHT, SEAT_MAP_LEGISLATURE, SEAT_MAP_SOURCE, SEATS } from ".
 import { articleColumns, articleSchema, decodeOffset, encodeOffset } from "../articles/routes.js";
 import { matchesText } from "../search.js";
 import { errorSchema } from "../shared.js";
-import { votedInitiatives } from "./votesCache.js";
+import { byDeputies, countVote } from "../../parliament/voteBar.js";
+import { seatsOnDate, votedInitiatives } from "./votesCache.js";
 
 const MAX_POSTGRES_INT = 2_147_483_647;
 const idParams = z.object({ id: z.coerce.number().int().positive().max(MAX_POSTGRES_INT) });
@@ -41,6 +42,16 @@ const deputySummarySchema = z.object({
   photoUrl: z.string(),
 });
 
+export const partyVoteSchema = z.object({
+  party: z.string().describe("Party slug, or the parliament's acronym for groups we don't list"),
+  count: z.number().nullable().describe("Set when only part of the group voted this way"),
+});
+export const countedPartyVoteSchema = partyVoteSchema.extend({
+  deputies: z
+    .number()
+    .nullable()
+    .describe("Deputies this entry stands for: count when given, else the group's sitting deputies on the vote's day less those listed elsewhere in the vote; null when unknown"),
+});
 export const initiativeSummarySchema = z.object({
   id: z.number(),
   type: z.string(),
@@ -58,8 +69,18 @@ export const initiativeSummarySchema = z.object({
     other: z.string().nullable().describe('"Governo", a regional assembly, citizens...'),
   }),
   lastVote: z
-    .object({ date: z.string(), phase: z.string(), result: z.string(), unanimous: z.boolean() })
-    .nullable(),
+    .object({
+      date: z.string(),
+      phase: z.string(),
+      result: z.string(),
+      unanimous: z.boolean(),
+      favor: z.array(countedPartyVoteSchema).describe("Most deputies first"),
+      against: z.array(countedPartyVoteSchema).describe("Most deputies first"),
+      abstention: z.array(countedPartyVoteSchema).describe("Most deputies first"),
+      absent: z.array(z.string()).describe("Groups recorded as absent (party slugs)"),
+    })
+    .nullable()
+    .describe("The latest vote, with how each group voted; the lists are empty for a unanimous vote recorded without a breakdown"),
   presidency: z
     .object({
       status: z.enum(["pending", "promulgated", "vetoed"]),
@@ -149,6 +170,23 @@ export const withPlain = <
   plain: { title: simplerTitle(row.title), type: plainType(row.type), status: withGroup(plainStatus(row)) },
 });
 
+/**
+ * withPlain for a list of initiative rows, with how many deputies each group in the latest vote
+ * stands for (src/parliament/voteBar.ts), most first.
+ */
+export const summarizeInitiatives =
+  (db: Db) =>
+  async <T extends PlainStatusInput & { title: string; topics: string[]; lastVote: StoredLastVote | null }>(rows: T[]) => {
+    const seatsOf = rows.some((r) => r.lastVote) ? await seatsOnDate(db) : null;
+    return rows.map((row) => {
+      const vote = row.lastVote && seatsOf ? countVote(row.lastVote, seatsOf(row.lastVote.date)) : null;
+      return withPlain({
+        ...row,
+        lastVote: vote && { ...vote, favor: byDeputies(vote.favor), against: byDeputies(vote.against), abstention: byDeputies(vote.abstention) },
+      });
+    });
+  };
+
 const withGroup = (status: ReturnType<typeof plainStatus>) => ({ ...status, group: STAGE_GROUP[status.stage] });
 
 /** The plain title, or null when it says the same as the official one. */
@@ -158,10 +196,6 @@ export const simplerTitle = (title: string) => {
   return same(simple) === same(title) ? null : simple;
 };
 
-export const partyVoteSchema = z.object({
-  party: z.string().describe("Party slug, or the parliament's acronym for groups we don't list"),
-  count: z.number().nullable().describe("Set when only part of the group voted this way"),
-});
 export const voteSchema = z.object({
   id: z.string(),
   date: z.string(),
@@ -205,9 +239,11 @@ const authorsSql = sql<z.infer<typeof initiativeSummarySchema>["authors"]>`json_
   ), '[]'::json),
   'other', initiatives.other_author
 )`;
-const lastVoteSql = sql<z.infer<typeof initiativeSummarySchema>["lastVote"]>`(
+type StoredLastVote = Pick<VoteRecord, "date" | "phase" | "result" | "unanimous" | "favor" | "against" | "abstention" | "absent">;
+const lastVoteSql = sql<StoredLastVote | null>`(
   select json_build_object('date', v->>'date', 'phase', v->>'phase', 'result', v->>'result',
-    'unanimous', (v->>'unanimous')::boolean)
+    'unanimous', (v->>'unanimous')::boolean, 'favor', coalesce(v->'favor', '[]'), 'against', coalesce(v->'against', '[]'),
+    'abstention', coalesce(v->'abstention', '[]'), 'absent', coalesce(v->'absent', '[]'))
   from jsonb_array_elements(initiatives.votes) with ordinality as e(v, n)
   order by n desc limit 1
 )`;
@@ -476,7 +512,7 @@ export const parliamentRoutes =
           .where(authored)
           .orderBy(desc(initiatives.phaseDate), desc(initiatives.id))
           .limit(10)
-          .then((rows) => rows.map(withPlain));
+          .then(summarizeInitiatives(db));
         const news = await db
           .select(articleColumns)
           .from(articles)
@@ -734,7 +770,7 @@ export const parliamentRoutes =
         const page = rows.slice(0, limit);
         const last = page.at(-1);
         return {
-          items: page.map(withPlain),
+          items: await summarizeInitiatives(db)(page),
           nextCursor: rows.length > limit && last ? encodeCursor({ phaseDate: last.phaseDate, id: last.id }) : null,
           total,
           stages: STAGE_GROUPS.map((g) => ({ ...g, count: counts.get(g.key) ?? 0 })),
@@ -780,7 +816,13 @@ export const parliamentRoutes =
           response: {
             200: initiativeSummarySchema.extend({
               legislature: z.string(),
-              votes: z.array(voteSchema),
+              votes: z.array(
+                voteSchema.extend({
+                  favor: z.array(countedPartyVoteSchema),
+                  against: z.array(countedPartyVoteSchema),
+                  abstention: z.array(countedPartyVoteSchema),
+                }),
+              ),
               articles: z.array(articleSchema).describe("Latest 10 news articles about it (approximate)"),
             }),
             400: errorSchema,
@@ -802,7 +844,10 @@ export const parliamentRoutes =
           )`)
           .orderBy(desc(articles.publishedAt), desc(articles.id))
           .limit(10);
-        return { ...withPlain(row), articles: news.map((a) => ({ ...a, publishedAt: a.publishedAt.toISOString() })) };
+        const [summary] = await summarizeInitiatives(db)([row]);
+        const seatsOf = await seatsOnDate(db);
+        const votes = row.votes.map((vote) => countVote({ ...vote, absent: vote.absent ?? [], named: vote.named ?? [] }, seatsOf(vote.date)));
+        return { ...summary!, votes, articles: news.map((a) => ({ ...a, publishedAt: a.publishedAt.toISOString() })) };
       },
     );
 
