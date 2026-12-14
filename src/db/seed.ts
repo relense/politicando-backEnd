@@ -10,6 +10,8 @@ import { recountPartySeats, reseatDeputies } from "../parliament/reseat.js";
 import { syncLocalOfficials } from "../places/localOfficials.js";
 import { createDb, type Db } from "./client.js";
 import { createRevalidator } from "../revalidate.js";
+import { uploadStoredMedia } from "../media/images.js";
+import { storeFromEnv } from "../storage/objectStore.js";
 import { parties } from "./schema.js";
 
 /** Safe to re-run: updates parties by slug, so existing IDs never change. */
@@ -65,6 +67,16 @@ export const seed = async (db: Db) => {
   const afterVote = await syncAfterVoteNotes(db);
   console.log(JSON.stringify({ budgetAfterVote: afterVote }));
   if (afterVote.changed) await createRevalidator()(["budget"]);
+  // Images uploaded before the CDN (or while R2 was down) move to it. Production only: a local
+  // database's test images never reach the public bucket. R2 failing never fails a deploy.
+  const store = process.env.NODE_ENV === "production" ? storeFromEnv() : null;
+  if (store) {
+    try {
+      console.log(JSON.stringify({ mediaToCdn: await uploadStoredMedia(db, store) }));
+    } catch (error) {
+      console.warn(`Images not copied to the CDN this time: ${String(error)}`);
+    }
+  }
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

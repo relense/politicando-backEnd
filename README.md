@@ -212,7 +212,9 @@ initiatives from parlamento.pt › Dados Abertos and replaces what's stored. Run
 using the same Docker image with the command `node dist/jobs/syncParliament.js`. It reads the
 100 MB initiatives file as a stream, so it peaks at about 300 MB of memory. It refuses to sync if
 the file lists fewer than 200 sitting deputies, and prints warnings when the chamber no
-longer fits the seat map.
+longer fits the seat map. Then it reads up to 500 initiative pages on parlamento.pt (about 17
+minutes, one page every 2 seconds) for the link to each initiative's text, which the open data
+no longer carries (`src/parliament/initiativeText.ts`).
 
 - Endpoints: `GET /parliament`, `GET /deputies/:id`, `GET /initiatives`,
   `GET /initiatives/:id`. Shapes and meaning are in `docs/parliament-api.md`.
@@ -329,6 +331,7 @@ Production checklist:
 - Database roles: run `deploy/db-roles.sql` once. Migrations run as `politicando_owner`; the API and jobs connect as `politicando_app`, which can't change the schema or rewrite the audit log.
 - Newsletter: `SMTP_URL=smtps://user:password@host:465` from a mail provider, `MAIL_FROM` (default `Politicando <info@politicando.pt>`) on a domain whose SPF/DKIM that provider covers, `NEWSLETTER_SECRET` (`openssl rand -hex 32`, set once: changing it breaks every link already sent), `SITE_URL` (the website) and `PUBLIC_API_URL` (this API's public address). Without `SMTP_URL` and `NEWSLETTER_SECRET`, sign-ups answer 503, and so do account emails (confirming an address, "forgot password"), which use the same mail and secret.
 - `PUBLISH_API_KEYS`: keys that may publish blog posts with `POST /api/v2/publish` (`docs/publish-api.md`), e.g. from an automation. Empty: off.
+- `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL`: Cloudflare R2 behind `cdn.politicando.pt`, for photos, uploaded images and Studio's videos (`docs/cdn.md`). On the API and the parliament sync; all five or none. None: photos keep their source addresses and images stay in Postgres.
 - Blog posts can live in `content/editorial/*.md` (front matter as in `src/editorial/markdownFiles.ts`): every deploy publishes new ones and updates live ones whose file changed. A post taken down (admin or `/publish/:slug/unpublish`) stays down, and a byline set through the API is kept.
 - Create the first admin with `node dist/jobs/createAdmin.js <email> "<name>" admin`, then invite the rest from the admin (`docs/admin-api.md`).
 - Schedule the jobs from the host's cron, with the same image: `node dist/jobs/ingest.js` every 15 minutes, `syncParliament.js` and `syncGovernment.js` daily, `importContracts.js` weekly.

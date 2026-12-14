@@ -440,7 +440,10 @@ export const initiatives = pgTable(
     publishedAt: date("published_at"),
     /** Author when it isn't deputies: "Governo", a regional assembly, citizens... */
     otherAuthor: text("other_author"),
+    /** The text's PDF. The open data stopped carrying it, so it is read from the initiative's page (src/parliament/initiativeText.ts). */
     textUrl: text("text_url"),
+    /** When the initiative's page was last read for textUrl; null until it is. */
+    textCheckedAt: timestamp("text_checked_at", { withTimezone: true }),
     votes: jsonb().$type<VoteRecord[]>().notNull().default([]),
     /** Null until parliament sends it to the President. */
     presidency: jsonb().$type<PresidencyRecord>(),
@@ -1752,6 +1755,24 @@ export const media = pgTable("media", {
   bytes: bytea().notNull(),
   size: integer().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  /** When the image was copied to the CDN (media/<hash>.<ext>); /media/<file> then redirects there. */
+  uploadedAt: timestamp("uploaded_at", { withTimezone: true }),
+});
+
+/**
+ * Other sites' photos we show (deputies, the Government, the President, podcast covers), copied
+ * once to our CDN so readers never wait on, or are seen by, the source (src/storage/mirrorImages.ts).
+ */
+export const mirroredImages = pgTable("mirrored_images", {
+  /** The address the photo comes from, as stored or built for it. */
+  sourceUrl: text("source_url").primaryKey(),
+  /** Our copy; null while it couldn't be made. */
+  cdnUrl: text("cdn_url"),
+  /** sha256 of the source's bytes: a photo the source changed gets a new copy. */
+  sourceHash: text("source_hash"),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).notNull(),
+  /** Why the last try failed, if it did. */
+  error: text(),
 });
 
 /**

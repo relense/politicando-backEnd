@@ -76,6 +76,17 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
+      # Cloudflare R2, served at cdn.politicando.pt (docs/cdn.md). All five, or none.
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        value: politicando-public
+      - key: R2_PUBLIC_URL
+        value: https://cdn.politicando.pt
 
   # Every 15 minutes from 06:00 to 22:50 UTC, so news shows soon after it's out. Each run only opens
   # pages it hasn't seen; the first one in the morning picks up the night's news from the feeds.
@@ -127,6 +138,17 @@ services:
       # Change when a new legislature starts (see src/parliament/legislatures.ts).
       - key: PARLIAMENT_LEGISLATURE
         value: XVII
+      # Cloudflare R2, served at cdn.politicando.pt (docs/cdn.md). All five, or none.
+      - key: R2_ACCOUNT_ID
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: R2_BUCKET
+        value: politicando-public
+      - key: R2_PUBLIC_URL
+        value: https://cdn.politicando.pt
 
   # The State Budget's amendment proposals and each party's votes (docs/budget-api.md), and the
   # voting scripts that say which proposals each day takes. Hourly from 06:35 to 22:35 UTC while a Budget is discussed (the

@@ -14,15 +14,14 @@ import { SEAT_MAP_HEIGHT, SEAT_MAP_LEGISLATURE, SEAT_MAP_SOURCE, SEATS } from ".
 import { articleColumns, articleSchema, decodeOffset, encodeOffset } from "../articles/routes.js";
 import { matchesText } from "../search.js";
 import { errorSchema } from "../shared.js";
+import { initiativePageUrl } from "../../parliament/initiativeText.js";
 import { byDeputies, countVote } from "../../parliament/voteBar.js";
 import { seatsOnDate, votedInitiatives } from "./votesCache.js";
+import { cdnImages, deputyPhoto } from "../../storage/mirrorImages.js";
 
 const MAX_POSTGRES_INT = 2_147_483_647;
 const idParams = z.object({ id: z.coerce.number().int().positive().max(MAX_POSTGRES_INT) });
 
-/** Official portrait. Large (often 0.5 MB), so load it only when a deputy is opened. */
-export const photoUrl = (id: number) =>
-  `https://app.parlamento.pt/webutils/getimage.aspx?id=${id}&type=deputado`;
 
 const partySchema = z.object({ slug: z.string(), acronym: z.string(), name: z.string() });
 const statusSchema = z.enum(["approved", "rejected", "in_progress", "withdrawn"]);
@@ -62,7 +61,8 @@ export const initiativeSummarySchema = z.object({
   phaseDate: z.string(),
   submittedAt: z.string().nullable(),
   publishedAt: z.string().nullable(),
-  textUrl: z.string().nullable(),
+  textUrl: z.string().nullable().describe("The text's PDF on parlamento.pt (https); null until we've found it"),
+  pageUrl: z.string().describe("The initiative's page on parlamento.pt"),
   authors: z.object({
     parties: z.array(partySchema),
     deputies: z.array(z.object({ id: z.number(), name: z.string(), party: z.string().nullable() })),
@@ -163,9 +163,10 @@ export const TOPIC_LABELS = new Map(TOPICS.map((t) => [t.slug, t.label]));
 
 /** Adds the plain-language reading and topic labels to a summary row. */
 export const withPlain = <
-  T extends PlainStatusInput & { title: string; topics: string[] },
+  T extends PlainStatusInput & { id: number; title: string; topics: string[] },
 >({ topics, ...row }: T) => ({
   ...row,
+  pageUrl: initiativePageUrl(row.id),
   topics: topics.map((slug) => ({ slug, label: TOPIC_LABELS.get(slug) ?? slug })),
   plain: { title: simplerTitle(row.title), type: plainType(row.type), status: withGroup(plainStatus(row)) },
 });
@@ -176,7 +177,7 @@ export const withPlain = <
  */
 export const summarizeInitiatives =
   (db: Db) =>
-  async <T extends PlainStatusInput & { title: string; topics: string[]; lastVote: StoredLastVote | null }>(rows: T[]) => {
+  async <T extends PlainStatusInput & { id: number; title: string; topics: string[]; lastVote: StoredLastVote | null }>(rows: T[]) => {
     const seatsOf = rows.some((r) => r.lastVote) ? await seatsOnDate(db) : null;
     return rows.map((row) => {
       const vote = row.lastVote && seatsOf ? countVote(row.lastVote, seatsOf(row.lastVote.date)) : null;
@@ -394,6 +395,7 @@ export const parliamentRoutes =
           .where(eq(initiatives.legislature, SEAT_MAP_LEGISLATURE))
           .groupBy(initiatives.status);
         const bySeat = new Map(rows.filter((r) => r.seat !== null).map((r) => [r.seat, r]));
+        const photos = await cdnImages(db);
 
         return {
           legislature: SEAT_MAP_LEGISLATURE,
@@ -426,7 +428,7 @@ export const parliamentRoutes =
               return { group, party: (slug && partyBySlug.get(slug)) || null, seats: rows.filter((r) => r.group === group).length };
             })
             .filter((g) => g.seats > 0),
-          deputies: rows.map((row) => ({ ...row, photoUrl: photoUrl(row.id) })),
+          deputies: rows.map((row) => ({ ...row, photoUrl: deputyPhoto(photos, row.id) })),
           initiativeCounts: {
             approved: 0, rejected: 0, in_progress: 0, withdrawn: 0,
             ...Object.fromEntries(counts.map((c) => [c.status, c.total])),
@@ -526,7 +528,7 @@ export const parliamentRoutes =
         return {
           ...deputy,
           asOf: await parliamentAsOf(db),
-          photoUrl: photoUrl(deputy.id),
+          photoUrl: deputyPhoto(await cdnImages(db), deputy.id),
           partyInfo:
             deputy.party && partyAcronym && partyName
               ? { slug: deputy.party, acronym: partyAcronym, name: partyName }

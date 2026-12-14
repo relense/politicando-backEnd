@@ -7,8 +7,8 @@ import { partiesInList } from "../../elections/mai.js";
 import { ApiError, notFound } from "../../errors.js";
 import { municipalityAt } from "../../places/locate.js";
 import { createVersionedCache } from "../contracts/cache.js";
-import { photoUrl } from "../parliament/routes.js";
 import { errorSchema } from "../shared.js";
+import { cdnImages, deputyPhoto } from "../../storage/mirrorImages.js";
 
 /*
  * Places (districts, municipalities, parishes) and who represents them: the mayor, the câmara
@@ -369,9 +369,10 @@ export const placeRoutes =
           const rows = await db.execute<{ id: number; name: string; slug: string | null; acronym: string | null }>(sql`
             select d.id, d.name, p.slug, p.acronym from deputies d left join parties p on p.id = d.party_id
             where d.active and d.constituency = ${district.name} order by p.assembly_seats desc nulls last, d.name`);
+          const photos = await cdnImages(db);
           deputies = {
             circle: { key: district.key, name: district.name, level: "district" },
-            items: rows.rows.map((r) => ({ id: r.id, name: r.name, photoUrl: photoUrl(r.id), party: r.slug && r.acronym ? { slug: r.slug, acronym: r.acronym } : null })),
+            items: rows.rows.map((r) => ({ id: r.id, name: r.name, photoUrl: deputyPhoto(photos, r.id), party: r.slug && r.acronym ? { slug: r.slug, acronym: r.acronym } : null })),
           };
         }
 

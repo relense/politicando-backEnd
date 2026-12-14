@@ -9,9 +9,10 @@ import { ASOF_DESCRIPTION, parliamentAsOf } from "../../parliament/asOf.js";
 import { DECIDING_VOTES } from "../../parliament/parse.js";
 import { partyVote } from "../../parliament/partyVotes.js";
 import { LEADERS_AS_OF, PARTY_LEADERS_LIST } from "../../parties/leaders.js";
-import { initiativeColumns, initiativeSummarySchema, photoUrl, summarizeInitiatives } from "../parliament/routes.js";
+import { initiativeColumns, initiativeSummarySchema, summarizeInitiatives } from "../parliament/routes.js";
 import { fromVotes, votedInitiatives } from "../parliament/votesCache.js";
 import { errorSchema } from "../shared.js";
+import { cdnImages, deputyPhoto } from "../../storage/mirrorImages.js";
 
 const lastElectionSchema = z
   .object({
@@ -180,6 +181,7 @@ export const partyRoutes =
           group by latest.id, latest.date, slug`);
         const bySlug = new Map(votes.rows.map((r) => [r.slug, r]));
 
+        const photos = await cdnImages(db);
         const memberIds = PARTY_LEADERS_LIST.flatMap((l) => l.governmentMemberId ?? []);
         const memberPhotos = new Map(
           (memberIds.length
@@ -188,7 +190,7 @@ export const partyRoutes =
           ).map((m) => [m.id, m.photoUrl]),
         );
         const photoOf = (l: { deputyId: number | null; governmentMemberId: string | null }) =>
-          l.deputyId !== null ? photoUrl(l.deputyId) : l.governmentMemberId ? (memberPhotos.get(l.governmentMemberId) ?? null) : null;
+          l.deputyId !== null ? deputyPhoto(photos, l.deputyId) : l.governmentMemberId ? photos(memberPhotos.get(l.governmentMemberId)) : null;
         const checks = new Map((await db.select().from(partyLeadershipChecks)).map((c) => [c.party, c]));
         const verified = (party: string) => {
           const check = checks.get(party);

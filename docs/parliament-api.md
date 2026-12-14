@@ -60,7 +60,7 @@ One call with everything the hemicycle needs.
       "seatEstimated": true,                       // seat estimated by importance, not official
       "positions": ["Líder do grupo parlamentar"], // official posts, most important first
       "parliamentRole": null,                      // e.g. "Vice-Presidente"
-      "photoUrl": "https://app.parlamento.pt/webutils/getimage.aspx?id=7341&type=deputado"
+      "photoUrl": "https://cdn.politicando.pt/img/3f9a….webp"
     }
   ],
   "initiativeCounts": { "approved": 620, "rejected": 853, "in_progress": 859, "withdrawn": 29 }
@@ -78,8 +78,11 @@ How to draw it:
 - `gender`: `"M"`, `"F"` or `null`, from the parliament's records (every deputy has it). Use
   it for "Deputado" / "Deputada", "eleito" / "eleita".
 
-**Photos are big** (often 0.5 MB each, served by parlamento.pt). Load a photo only
-when a deputy is hovered or opened, never all 230 at once.
+**Photos** come from our CDN (`https://cdn.politicando.pt/img/<hash>.webp`): parlamento.pt's
+portrait shrunk to a WebP of at most 512 px (~20 KB), cached for a year. A photo that hasn't been
+copied yet (a new deputy, the day they appear) is still parlamento.pt's address, a slow ~0.5 MB
+PNG: handle both. The same goes for every person's `photoUrl` (Government, President, party
+leaders) and the podcast's `imageUrl`: see `docs/cdn.md`.
 
 ## `GET /deputies/:id`
 
@@ -142,7 +145,8 @@ Query: `status` (`approved` | `in_progress` | `rejected` | `withdrawn`), `party`
   "phaseDate": "2025-12-30",
   "submittedAt": "2025-10-09",
   "publishedAt": "2025-12-30",
-  "textUrl": "https://app.parlamento.pt/webutils/docs/doc.pdf?path=...",
+  "textUrl": "https://app.parlamento.pt/webutils/docs/doc.pdf?path=...&fich=...&Inline=true",   // or null
+  "pageUrl": "https://www.parlamento.pt/ActividadeParlamentar/Paginas/DetalheIniciativa.aspx?BID=315671",
   "authors": {
     "parties": [],                                 // [{ slug, acronym, name }]
     "deputies": [],                                // [{ id, name, party }]
@@ -169,6 +173,17 @@ Query: `status` (`approved` | `in_progress` | `rejected` | `withdrawn`), `party`
   }
 }
 ```
+
+**Official links.** Both open parlamento.pt: open them in a new tab.
+
+- `pageUrl` (always set): the initiative's page on parlamento.pt, built from its `id`. The
+  parliament addresses these pages by the same ID in every legislature. Show «Ver no site do
+  Parlamento ↗».
+- `textUrl` (or `null`): the PDF of the initiative's text, as submitted. Show «Ler o texto
+  oficial ↗» when it's set. The open data stopped linking the text, so the daily parliament sync
+  reads it from the initiative's page (the «Texto» / «Texto da iniciativa» attachment), newest
+  first. It can be `null` for a few days after an initiative is submitted, or while older
+  initiatives are being filled in. A page without a text is read again after a week.
 
 `lastVote` is the latest vote, with the same lists as `votes` on `GET /initiatives/:id` (below),
 each entry with `deputies`, how many deputies it stands for, so the vote can be drawn as one bar:
