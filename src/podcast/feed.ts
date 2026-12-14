@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { desc, lte } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lte } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { podcastFeedEpisodes } from "../db/schema.js";
 import type { ObjectStore } from "../storage/objectStore.js";
@@ -13,12 +13,15 @@ import type { ObjectStore } from "../storage/objectStore.js";
  */
 
 export const FEED_URL = "https://api.politicando.pt/podcast.xml";
+/** The site's podcast page, and each episode's page under it (built by the frontend). */
+export const PODCAST_PAGE = "https://www.politicando.pt/podcast";
+export const episodePageUrl = (slug: string) => `${PODCAST_PAGE}/${slug}`;
 
 export const SHOW = {
   title: "Politicando · A política portuguesa, em dados",
   description:
     "De segunda a sexta, o Politicando resume em cinco a dez minutos o que aconteceu na véspera: o Parlamento, o Governo, Belém e os partidos. Cada notícia tem fonte e cada votação é contada partido a partido. Sem opinião, só factos. Para quem quer estar a par da política sem perder tempo. Mais em politicando.pt",
-  link: "https://www.politicando.pt",
+  link: PODCAST_PAGE,
   author: "Politicando",
   email: "info@politicando.pt",
   language: "pt-PT",
@@ -60,12 +63,59 @@ const plain = (html: string) =>
 
 type Episode = typeof podcastFeedEpisodes.$inferSelect;
 
+const lisbonDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Lisbon", year: "numeric", month: "2-digit", day: "2-digit" });
+const MAX_SLUG_WORDS = 60;
+
+/**
+ * "2026-12-14-bruno-nunes-sai-do-chega": the day it came out (Lisbon) and the title's words,
+ * without the title's own date prefix ("14 dez. · ").
+ */
+export const episodeSlug = (title: string, publishedAt: Date) => {
+  let words = title
+    .replace(/^\s*\d{1,2}\s+[a-zç]+\.?\s*[·|:–-]\s*/i, "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (words.length > MAX_SLUG_WORDS) words = words.slice(0, MAX_SLUG_WORDS).replace(/-[^-]*$/, "");
+  const day = lisbonDay.format(publishedAt);
+  return words ? `${day}-${words}` : day;
+};
+
+/** Gives an episode its page address, once: an episode that has one keeps it. */
+export const assignSlug = async (db: Db, guid: string) => {
+  const [episode] = await db.select().from(podcastFeedEpisodes).where(eq(podcastFeedEpisodes.guid, guid));
+  if (!episode) return null;
+  if (episode.slug) return episode.slug;
+  const base = episodeSlug(episode.title, episode.publishedAt);
+  for (let n = 1; ; n += 1) {
+    const slug = n === 1 ? base : `${base}-${n}`;
+    const [taken] = await db.select({ guid: podcastFeedEpisodes.guid }).from(podcastFeedEpisodes).where(eq(podcastFeedEpisodes.slug, slug));
+    if (taken) continue;
+    const [saved] = await db
+      .update(podcastFeedEpisodes)
+      .set({ slug })
+      .where(and(eq(podcastFeedEpisodes.guid, guid), isNull(podcastFeedEpisodes.slug)))
+      .returning({ slug: podcastFeedEpisodes.slug });
+    return saved?.slug ?? (await db.select({ slug: podcastFeedEpisodes.slug }).from(podcastFeedEpisodes).where(eq(podcastFeedEpisodes.guid, guid)))[0]?.slug ?? null;
+  }
+};
+
+/** Gives every episode without one its page address, oldest first. Safe to run twice. */
+export const fillEpisodeSlugs = async (db: Db) => {
+  const missing = await db.select({ guid: podcastFeedEpisodes.guid }).from(podcastFeedEpisodes).where(isNull(podcastFeedEpisodes.slug)).orderBy(asc(podcastFeedEpisodes.publishedAt));
+  for (const { guid } of missing) await assignSlug(db, guid);
+  return missing.length;
+};
+
 export const renderFeed = (episodes: Episode[], { coverUrl, now }: { coverUrl: string; now: Date }) => {
   const latest = episodes[0]?.publishedAt ?? now;
   const items = episodes.map((e) =>
     [
       "    <item>",
       `      <title>${cdata(e.title)}</title>`,
+      `      <link>${escape(e.slug ? episodePageUrl(e.slug) : PODCAST_PAGE)}</link>`,
       `      <description>${cdata(e.description)}</description>`,
       `      <itunes:summary>${cdata(plain(e.description))}</itunes:summary>`,
       `      <guid isPermaLink="false">${escape(e.guid)}</guid>`,
@@ -117,4 +167,16 @@ export const buildFeed = async (db: Db, store: ObjectStore, now = new Date()) =>
     .where(lte(podcastFeedEpisodes.publishedAt, now))
     .orderBy(desc(podcastFeedEpisodes.publishedAt));
   return renderFeed(episodes, { coverUrl: store.publicUrl(await coverKey()), now });
+};
+
+/** An episode as the site's pages show it (GET /podcast/episodes). */
+export const plainSummary = (html: string, max = 300) => {
+  const text = plain(html)
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/\s+([.,;:!?)])/g, "$1");
+  return text.length <= max ? text : `${text.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
 };
