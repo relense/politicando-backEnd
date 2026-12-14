@@ -316,6 +316,7 @@ describe("GET /initiatives", () => {
       },
     });
     expect(body.items[0]).toMatchObject({ authors: { parties: [], deputies: [], other: "Governo" }, lastVote: null });
+    expect(body.items[1].pageUrl).toBe("https://www.parlamento.pt/ActividadeParlamentar/Paginas/DetalheIniciativa.aspx?BID=1");
   });
 
   it("counts each group's deputies on the day of the vote, and leaves unknown groups at null", async () => {

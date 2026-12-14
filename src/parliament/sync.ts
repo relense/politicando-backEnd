@@ -164,7 +164,12 @@ export const syncParliament = async (
         .values(batch.map(({ authorGroups, authorDeputyIds, ...initiative }) => ({ ...initiative, updatedAt: now })))
         .onConflictDoUpdate({
           target: initiatives.id,
-          set: overwriteAll(initiatives),
+          set: {
+            ...overwriteAll(initiatives),
+            // The open data no longer links the text: keep the link read from the initiative's page.
+            textUrl: sql`coalesce(excluded.text_url, "initiatives"."text_url")`,
+            textCheckedAt: sql`"initiatives"."text_checked_at"`,
+          },
         });
 
       const batchIds = batch.map((i) => i.id);

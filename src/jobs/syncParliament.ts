@@ -1,6 +1,8 @@
 import { loadParliamentConfig } from "../config.js";
 import { createDb } from "../db/client.js";
+import { createPoliteClient } from "../ingestion/politeClient.js";
 import { isSourceOutage } from "../ingestion/retry.js";
+import { fillInitiativeTexts } from "../parliament/initiativeText.js";
 import { linkStoredArticles } from "../parliament/linkNews.js";
 import { createOpenDataClient } from "../parliament/openData.js";
 import { syncParliament } from "../parliament/sync.js";
@@ -42,6 +44,8 @@ try {
     for (const warning of stats.warnings) console.warn(`Warning: ${warning}`);
     return { ...stats, warnings: stats.warnings.length };
   });
+  // The open data no longer links each initiative's text: read it from the initiative's page.
+  await step("initiativeTexts", () => fillInitiativeTexts(db, createPoliteClient()));
   // New initiatives and deputies can match news the scanner already stored.
   const since = new Date(Date.now() - RELINK_DAYS * 24 * 60 * 60 * 1000);
   await step("relinked", () => linkStoredArticles(db, { since }));

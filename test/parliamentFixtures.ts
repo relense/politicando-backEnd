@@ -87,7 +87,6 @@ export const initiative = (
   IniTitulo: title,
   IniDescTipo: "Projeto de Lei",
   IniTipo: "J",
-  IniLinkTexto: `http://app.parlamento.pt/webutils/docs/doc.pdf?path=${id}`,
   IniEventos: events,
   IniAutorGruposParlamentares: authors.groups?.map((GP) => ({ GP })) ?? null,
   IniAutorDeputados: authors.deputies?.map((idCadastro) => ({ idCadastro: String(idCadastro), nome: "x", GP: "x" })) ?? null,

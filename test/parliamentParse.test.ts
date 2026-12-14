@@ -157,7 +157,7 @@ describe("parseInitiatives", () => {
     expect(status(5)).toBe("in_progress");
   });
 
-  it("keeps dates, authors, the latest stage and an https text link", () => {
+  it("keeps dates, authors and the latest stage", () => {
     expect(parsed.find((i) => i.id === 1)).toMatchObject({
       phase: "Lei (Publicação DR)",
       phaseDate: "2025-10-20",
@@ -166,9 +166,14 @@ describe("parseInitiatives", () => {
       authorGroups: ["PS"],
       authorDeputyIds: [7341],
       otherAuthor: null,
-      textUrl: "https://app.parlamento.pt/webutils/docs/doc.pdf?path=1",
     });
     expect(parsed.find((i) => i.id === 5)?.otherAuthor).toBe("Governo");
+  });
+
+  it("takes the text link when the open data carries one (it has stopped), else null", () => {
+    expect(parsed.find((i) => i.id === 1)?.textUrl).toBeNull();
+    const [withLink] = parseInitiatives([{ ...initiativesFile()[0], IniLinkTexto: "http://app.parlamento.pt/webutils/docs/doc.pdf?path=1" }]);
+    expect(withLink?.textUrl).toBe("https://app.parlamento.pt/webutils/docs/doc.pdf?path=1");
   });
 
   it("skips initiatives without an id, title or any dated stage", () => {

@@ -142,7 +142,8 @@ Query: `status` (`approved` | `in_progress` | `rejected` | `withdrawn`), `party`
   "phaseDate": "2025-12-30",
   "submittedAt": "2025-10-09",
   "publishedAt": "2025-12-30",
-  "textUrl": "https://app.parlamento.pt/webutils/docs/doc.pdf?path=...",
+  "textUrl": "https://app.parlamento.pt/webutils/docs/doc.pdf?path=...&fich=...&Inline=true",   // or null
+  "pageUrl": "https://www.parlamento.pt/ActividadeParlamentar/Paginas/DetalheIniciativa.aspx?BID=315671",
   "authors": {
     "parties": [],                                 // [{ slug, acronym, name }]
     "deputies": [],                                // [{ id, name, party }]
@@ -169,6 +170,17 @@ Query: `status` (`approved` | `in_progress` | `rejected` | `withdrawn`), `party`
   }
 }
 ```
+
+**Official links.** Both open parlamento.pt: open them in a new tab.
+
+- `pageUrl` (always set): the initiative's page on parlamento.pt, built from its `id`. The
+  parliament addresses these pages by the same ID in every legislature. Show «Ver no site do
+  Parlamento ↗».
+- `textUrl` (or `null`): the PDF of the initiative's text, as submitted. Show «Ler o texto
+  oficial ↗» when it's set. The open data stopped linking the text, so the daily parliament sync
+  reads it from the initiative's page (the «Texto» / «Texto da iniciativa» attachment), newest
+  first. It can be `null` for a few days after an initiative is submitted, or while older
+  initiatives are being filled in. A page without a text is read again after a week.
 
 `lastVote` is the latest vote, with the same lists as `votes` on `GET /initiatives/:id` (below),
 each entry with `deputies`, how many deputies it stands for, so the vote can be drawn as one bar:

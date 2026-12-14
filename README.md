@@ -212,7 +212,9 @@ initiatives from parlamento.pt › Dados Abertos and replaces what's stored. Run
 using the same Docker image with the command `node dist/jobs/syncParliament.js`. It reads the
 100 MB initiatives file as a stream, so it peaks at about 300 MB of memory. It refuses to sync if
 the file lists fewer than 200 sitting deputies, and prints warnings when the chamber no
-longer fits the seat map.
+longer fits the seat map. Then it reads up to 500 initiative pages on parlamento.pt (about 17
+minutes, one page every 2 seconds) for the link to each initiative's text, which the open data
+no longer carries (`src/parliament/initiativeText.ts`).
 
 - Endpoints: `GET /parliament`, `GET /deputies/:id`, `GET /initiatives`,
   `GET /initiatives/:id`. Shapes and meaning are in `docs/parliament-api.md`.

@@ -440,7 +440,10 @@ export const initiatives = pgTable(
     publishedAt: date("published_at"),
     /** Author when it isn't deputies: "Governo", a regional assembly, citizens... */
     otherAuthor: text("other_author"),
+    /** The text's PDF. The open data stopped carrying it, so it is read from the initiative's page (src/parliament/initiativeText.ts). */
     textUrl: text("text_url"),
+    /** When the initiative's page was last read for textUrl; null until it is. */
+    textCheckedAt: timestamp("text_checked_at", { withTimezone: true }),
     votes: jsonb().$type<VoteRecord[]>().notNull().default([]),
     /** Null until parliament sends it to the President. */
     presidency: jsonb().$type<PresidencyRecord>(),
