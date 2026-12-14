@@ -19,8 +19,8 @@ import {
 import { BIOGRAPHY_URL, PRESIDENTS, currentPresident } from "../../presidency/presidents.js";
 import { CASE_STATUSES, PERSON_STATUSES } from "../../cases/model.js";
 import { curatedParty } from "../../government/parties.js";
-import { photoUrl } from "../parliament/routes.js";
 import { errorSchema } from "../shared.js";
+import { cdnImages, deputyPhoto } from "../../storage/mirrorImages.js";
 
 const kindSchema = z.enum(["deputy", "government", "president"]);
 
@@ -173,11 +173,12 @@ export const peopleRoutes =
         presidentPhoto = row?.photoUrl ?? null;
       }
       const records = await recordsOf(deputy?.id ?? null, member?.id ?? null);
+      const photos = await cdnImages(db);
       return {
         records,
         person: {
           name: president?.name ?? member?.name ?? deputy!.name,
-          photoUrl: presidentPhoto ?? member?.photoUrl ?? (deputy ? photoUrl(deputy.id) : null),
+          photoUrl: photos(presidentPhoto ?? member?.photoUrl) ?? (deputy ? deputyPhoto(photos, deputy.id) : null),
           party: deputy?.slug && deputy.acronym ? { slug: deputy.slug, acronym: deputy.acronym } : member ? await curatedPartyRef(member.name) : null,
           links: { deputyId: deputy?.id ?? null, governmentMemberId: member?.id ?? null, presidentId: president?.id ?? null },
         },
@@ -246,10 +247,11 @@ export const peopleRoutes =
       async () => {
         type Item = z.infer<typeof refSchema> & { name: string; role: string; photoUrl: string | null; party: { slug: string; acronym: string } | null };
         const items: Item[] = [];
+        const photos = await cdnImages(db);
 
         const president = currentPresident();
         const [stored] = await db.select({ photoUrl: presidents.photoUrl }).from(presidents).where(eq(presidents.id, president.id));
-        items.push({ kind: "president", id: president.id, name: president.name, role: "Presidente da República", photoUrl: stored?.photoUrl ?? null, party: null });
+        items.push({ kind: "president", id: president.id, name: president.name, role: "Presidente da República", photoUrl: photos(stored?.photoUrl), party: null });
 
         const [pm] = await db
           .select({ id: governmentMembers.id, name: governmentMembers.name, photoUrl: governmentMembers.photoUrl, slug: parties.slug, acronym: parties.acronym })
@@ -262,7 +264,7 @@ export const peopleRoutes =
           .limit(1);
         if (pm) {
           items.push({
-            kind: "government", id: pm.id, name: pm.name, role: "Primeiro-Ministro", photoUrl: pm.photoUrl,
+            kind: "government", id: pm.id, name: pm.name, role: "Primeiro-Ministro", photoUrl: photos(pm.photoUrl),
             party: pm.slug && pm.acronym ? { slug: pm.slug, acronym: pm.acronym } : await curatedPartyRef(pm.name),
           });
         }
@@ -279,7 +281,7 @@ export const peopleRoutes =
           items.push({
             kind: "deputy", id: String(row.id), name: row.name,
             role: row.role === "Presidente" ? "Presidente da Assembleia da República" : PARTY_LEADERS[row.id]!,
-            photoUrl: photoUrl(row.id),
+            photoUrl: deputyPhoto(photos, row.id),
             party: row.slug && row.acronym ? { slug: row.slug, acronym: row.acronym } : null,
           });
         }

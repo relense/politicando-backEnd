@@ -34,7 +34,8 @@ import { agendaRoutes } from "./modules/agenda/routes.js";
 import { editorialRoutes } from "./modules/editorial/routes.js";
 import { publishRoutes } from "./modules/editorial/publishApi.js";
 import { budgetRoutes } from "./modules/budget/routes.js";
-import { loadImage } from "./media/images.js";
+import { loadImage, mediaKey } from "./media/images.js";
+import type { ObjectStore } from "./storage/objectStore.js";
 import type { Revalidate } from "./revalidate.js";
 import { feedbackRoutes } from "./modules/feedback/routes.js";
 import { seoRoutes } from "./modules/seo/routes.js";
@@ -101,6 +102,8 @@ export interface AppOptions {
   publishKeys?: readonly string[];
   /** This API's public address, for the URLs of uploaded images. */
   publicApiUrl?: string;
+  /** Cloudflare R2 (cdn.politicando.pt) for uploads and Studio's videos; without it, images stay in Postgres. */
+  store?: ObjectStore | null;
   /** Tells the website a post went live or came off (see src/revalidate.ts). */
   revalidate?: Revalidate;
 }
@@ -130,6 +133,7 @@ export const buildApp = async ({
   publishKeys = [],
   publicApiUrl,
   revalidate,
+  store = null,
 }: AppOptions) => {
   const proxied = trustProxy || clientIpHeader !== undefined;
   const app = Fastify({ logger, trustProxy: proxied || frontendKey !== undefined, bodyLimit: 64 * 1024 });
@@ -248,6 +252,11 @@ export const buildApp = async ({
     async (request, reply) => {
       const image = await loadImage(db, request.params.file);
       if (!image) throw new ApiError(404, "not_found", "Image not found");
+      // On the CDN: send readers there for good (old posts link here).
+      if (image.uploaded) {
+        if (store) return reply.header("Cache-Control", "public, max-age=31536000, immutable").redirect(store.publicUrl(mediaKey(request.params.file)), 301);
+        throw new ApiError(404, "not_found", "Image not found");
+      }
       return reply
         .header("Content-Type", image.contentType)
         .header("Cache-Control", "public, max-age=31536000, immutable")
@@ -294,7 +303,7 @@ export const buildApp = async ({
       await api.register(adminUserRoutes(db));
       await api.register(adminReaderRoutes(db));
       await api.register(editorialRoutes(db, { voteSecret: forumSecret, revalidate }));
-      await api.register(publishRoutes(db, publishKeys, { apiUrl: publicApiUrl, revalidate }));
+      await api.register(publishRoutes(db, publishKeys, { apiUrl: publicApiUrl, revalidate, store }));
       await api.register(agendaRoutes(db));
       await api.register(feedbackRoutes({ db, verifyRecaptcha, mailer, siteUrl: newsletter?.siteUrl, limitPerHour: feedbackLimitPerHour }));
       await api.register(seoRoutes(db, { cacheMs: warmCaches ? 10 * 60_000 : 0 }));

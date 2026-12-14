@@ -8,6 +8,7 @@ import { mergeLinks } from "../../people/wikidata.js";
 import { articleColumns, articleSchema, visibleArticle } from "../articles/routes.js";
 import { errorSchema } from "../shared.js";
 import { memberParty } from "../../government/parties.js";
+import { cdnImages } from "../../storage/mirrorImages.js";
 
 const kindSchema = z.enum(["prime_minister", "minister", "secretary_of_state"]);
 
@@ -17,7 +18,7 @@ const memberSummarySchema = z.object({
   title: z.string().describe('e.g. "Secretária de Estado dos Assuntos Fiscais"'),
   kind: kindSchema,
   gender: z.enum(["M", "F"]).nullable(),
-  photoUrl: z.string().nullable().describe("Portrait from portugal.gov.pt"),
+  photoUrl: z.string().nullable().describe("Portrait: our CDN copy (cdn.politicando.pt), else portugal.gov.pt's"),
   startDate: z.string().nullable(),
   endDate: z.string().nullable().describe("Null while in office"),
   deputyId: z.number().nullable().describe("Their deputy record, when they were elected to this legislature"),
@@ -48,9 +49,10 @@ const memberColumns = {
   areaName: governmentPositions.areaName,
 };
 
+type Photos = Awaited<ReturnType<typeof cdnImages>>;
 type Row = { [K in keyof typeof memberColumns]: unknown } & { area: string; areaName: string };
-const summary = ({ area: _area, areaName: _areaName, ...member }: Row) =>
-  ({ ...member, ...memberParty(member.name as string, member.party as string | null) }) as z.infer<typeof memberSummarySchema>;
+const summary = ({ area: _area, areaName: _areaName, ...member }: Row, photos: Photos) =>
+  ({ ...member, photoUrl: photos(member.photoUrl as string | null), ...memberParty(member.name as string, member.party as string | null) }) as z.infer<typeof memberSummarySchema>;
 
 export const governmentRoutes =
   (db: Db): FastifyPluginAsyncZod =>
@@ -103,19 +105,20 @@ export const governmentRoutes =
         const [government] = await db.select().from(governments).orderBy(sql`${governments.startDate} desc nulls last`, desc(governments.updatedAt)).limit(1);
         if (!government) throw notFound("Government");
         const current = (await positionsOf(government.code, true)) as Row[];
+        const photos = await cdnImages(db);
         const ministries = new Map<string, z.infer<typeof ministrySchema>>();
         for (const row of current) {
           const ministry = ministries.get(row.area) ?? { area: row.area, name: row.areaName, minister: null, secretaries: [] };
           ministries.set(row.area, ministry);
-          if (row.kind === "secretary_of_state") ministry.secretaries.push(summary(row));
-          else ministry.minister = summary(row);
+          if (row.kind === "secretary_of_state") ministry.secretaries.push(summary(row, photos));
+          else ministry.minister = summary(row, photos);
         }
         // People who left the Government: their latest post, once each. Someone who moved
         // between posts and is still in office isn't former.
         const inOffice = new Set(current.map((row) => row.id));
         const former = new Map<unknown, z.infer<typeof memberSummarySchema> & { areaName: string }>();
         for (const row of (await positionsOf(government.code, false)) as Row[]) {
-          if (!inOffice.has(row.id) && !former.has(row.id)) former.set(row.id, { ...summary(row), areaName: row.areaName });
+          if (!inOffice.has(row.id) && !former.has(row.id)) former.set(row.id, { ...summary(row, photos), areaName: row.areaName });
         }
         return {
           government: {
@@ -222,6 +225,7 @@ export const governmentRoutes =
         const { deputyId, deputyName, party, wikidataLinks, ...profile } = member;
         return {
           ...profile,
+          photoUrl: (await cdnImages(db))(profile.photoUrl),
           links: mergeLinks(profile.links, wikidataLinks),
           ...memberParty(member.name, party),
           inOffice: positions.some((p) => p.endDate === null),

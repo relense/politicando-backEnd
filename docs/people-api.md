@@ -35,7 +35,7 @@ A person who is both a deputy and a Government member gets the same answer from 
 {
   "person": {
     "name": "André Ventura",
-    "photoUrl": "https://app.parlamento.pt/…",
+    "photoUrl": "https://cdn.politicando.pt/img/….webp",
     "party": { "slug": "chega", "acronym": "CH" },
     "links": { "deputyId": 6535, "governmentMemberId": null, "presidentId": null }  // other pages
   },

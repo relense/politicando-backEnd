@@ -1,0 +1,1 @@
+ALTER TABLE "initiatives" ADD COLUMN "text_checked_at" timestamp with time zone;

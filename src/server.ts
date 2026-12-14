@@ -1,5 +1,6 @@
 import { buildApp } from "./app.js";
 import { loadApiConfig } from "./config.js";
+import { storeFromEnv } from "./storage/objectStore.js";
 import { createDb } from "./db/client.js";
 import { createRecaptchaVerifier } from "./modules/comments/recaptcha.js";
 import { createRevalidator } from "./revalidate.js";
@@ -33,6 +34,7 @@ const app = await buildApp({
       : null,
   publishKeys: config.PUBLISH_API_KEYS,
   publicApiUrl: config.PUBLIC_API_URL,
+  store: storeFromEnv(),
   revalidate: createRevalidator(),
   forumSecret: config.FORUM_SECRET,
   newsletter,

@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -11,6 +11,7 @@ import { ApiError, notFound } from "../../errors.js";
 import multipart from "@fastify/multipart";
 import { MAX_IMAGE_BYTES, imageType, storeImage } from "../../media/images.js";
 import type { Revalidate } from "../../revalidate.js";
+import type { ObjectStore } from "../../storage/objectStore.js";
 import { errorSchema } from "../shared.js";
 
 /*
@@ -23,7 +24,11 @@ import { errorSchema } from "../shared.js";
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
 export const publishRoutes =
-  (db: Db, keys: readonly string[], { apiUrl = "http://localhost:4000", revalidate = async () => {} }: { apiUrl?: string; revalidate?: Revalidate } = {}): FastifyPluginAsyncZod =>
+  (
+    db: Db,
+    keys: readonly string[],
+    { apiUrl = "http://localhost:4000", revalidate = async () => {}, store = null }: { apiUrl?: string; revalidate?: Revalidate; store?: ObjectStore | null } = {},
+  ): FastifyPluginAsyncZod =>
   async (app) => {
     if (keys.length === 0) return;
     // A cover image as the request body (image/png or image/jpeg), or as a multipart file.
@@ -131,9 +136,55 @@ export const publishRoutes =
         if (bytes.length > MAX_IMAGE_BYTES) throw new ApiError(413, "too_large", "Images can be up to 2 MB");
         const type = imageType(bytes);
         if (!type) throw new ApiError(400, "invalid_image", "Only PNG and JPG images");
-        const { file, created } = await storeImage(db, bytes, type);
+        const { file, created, url } = await storeImage(db, bytes, type, store);
         if (created) await audit(db, null, "media.api_upload", "media", file);
-        return { url: `${apiUrl.replace(/\/$/, "")}/media/${file}`, created };
+        return { url: url ?? `${apiUrl.replace(/\/$/, "")}/media/${file}`, created };
+      },
+    );
+
+    // Studio's social videos: uploaded straight to the CDN's tmp/ folder, which the bucket empties
+    // after 2 days. Instagram and Facebook fetch the video from `url` when it's published.
+    const VIDEO_TYPES = { "video/mp4": "mp4", "video/quicktime": "mov" } as const;
+    const UPLOAD_SECONDS = 60 * 60;
+    const KEPT_SECONDS = 2 * 24 * 60 * 60;
+    app.post(
+      "/publish/video",
+      {
+        config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+        schema: {
+          tags: ["publish"],
+          summary: "Get an address to upload a social video to, and its public URL (deleted after 2 days)",
+          description:
+            "PUT the file to `uploadUrl` within an hour, with the same Content-Type, as the raw body (no form). It's then public at `url` until `deleteAfter`: long enough for the networks to fetch it, not an archive.",
+          headers: z.object({ authorization: z.string().optional() }),
+          body: z.strictObject({ contentType: z.enum(Object.keys(VIDEO_TYPES) as [keyof typeof VIDEO_TYPES, ...(keyof typeof VIDEO_TYPES)[]]) }),
+          response: {
+            200: z.object({
+              uploadUrl: z.string().describe("Signed address: PUT the file here, with this Content-Type"),
+              url: z.string().describe("Where the video is public once uploaded"),
+              uploadBefore: z.string().describe("When uploadUrl stops working"),
+              deleteAfter: z.string().describe("When the video is deleted, about 2 days after upload"),
+            }),
+            400: errorSchema,
+            401: errorSchema,
+            429: errorSchema,
+            503: errorSchema,
+          },
+        },
+      },
+      async (request) => {
+        if (!store) throw new ApiError(503, "storage_unavailable", "Video uploads need the CDN (the R2_* settings)");
+        const { contentType } = request.body;
+        const key = `tmp/videos/${randomUUID()}.${VIDEO_TYPES[contentType]}`;
+        const now = Date.now();
+        const uploadUrl = await store.presignPut(key, contentType, UPLOAD_SECONDS);
+        await audit(db, null, "media.api_video", "media", key);
+        return {
+          uploadUrl,
+          url: store.publicUrl(key),
+          uploadBefore: new Date(now + UPLOAD_SECONDS * 1000).toISOString(),
+          deleteAfter: new Date(now + UPLOAD_SECONDS * 1000 + KEPT_SECONDS * 1000).toISOString(),
+        };
       },
     );
 

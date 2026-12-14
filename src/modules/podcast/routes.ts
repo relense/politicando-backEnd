@@ -7,6 +7,7 @@ import { notFound } from "../../errors.js";
 import { matchesText } from "../search.js";
 import { errorSchema } from "../shared.js";
 import { episodeEmbedUrl, episodeUrl, showEmbedUrl, showUrl } from "../../podcast/spotify.js";
+import { cdnImages } from "../../storage/mirrorImages.js";
 
 /*
  * Our podcast: the newest episode for the home page's bar, and the ones before it. Episodes are
@@ -32,7 +33,7 @@ const episodeSchema = z.object({
   title: z.string().describe('As on Spotify: "18 nov. · Orçamento chega às votações, …"'),
   publishedAt: z.string(),
   durationSeconds: z.number().nullable(),
-  imageUrl: z.string().nullable().describe("The cover, 640px, on Spotify's image CDN"),
+  imageUrl: z.string().nullable().describe("The cover: our CDN copy (cdn.politicando.pt), else Spotify's 640px image"),
   url: z.string().describe("The episode on Spotify (opens the app on a phone that has it)"),
   embedUrl: z.string().describe("Spotify's player on this episode: load it only when the reader presses play (it sets cookies)"),
 });
@@ -74,12 +75,13 @@ export const podcastRoutes =
           q ? newest().where(matchesText(sql`${podcastEpisodes.title}`, q)).limit(limit) : newest().limit(limit),
           q ? newest().limit(1) : Promise.resolve([undefined]),
         ]);
+        const photos = await cdnImages(db);
         const present = (r: typeof podcastEpisodes.$inferSelect) => ({
           id: r.id,
           title: r.title,
           publishedAt: r.publishedAt.toISOString(),
           durationSeconds: r.durationSeconds,
-          imageUrl: r.imageUrl,
+          imageUrl: photos(r.imageUrl),
           url: episodeUrl(r.id),
           embedUrl: episodeEmbedUrl(r.id),
           ...EPISODE_PRODUCTION,
@@ -102,7 +104,7 @@ export const podcastRoutes =
               publishedAt: z.string().nullable(),
               durationSeconds: z.number().nullable(),
               episodeNumber: z.number().nullable().describe("Spotify doesn't number episodes: null for now"),
-              imageUrl: z.string().nullable().describe("The 640px cover, always on i.scdn.co"),
+              imageUrl: z.string().nullable().describe("The cover: our CDN copy (cdn.politicando.pt), else Spotify's 640px image"),
               spotifyUrl: z.string().nullable().describe("The episode on open.spotify.com"),
               ...productionSchema,
             }),
@@ -118,7 +120,7 @@ export const podcastRoutes =
           publishedAt: r.publishedAt.toISOString(),
           durationSeconds: r.durationSeconds,
           episodeNumber: null,
-          imageUrl: r.imageUrl,
+          imageUrl: (await cdnImages(db))(r.imageUrl),
           spotifyUrl: episodeUrl(r.id),
           ...EPISODE_PRODUCTION,
         };
