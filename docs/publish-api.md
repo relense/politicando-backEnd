@@ -141,7 +141,8 @@ to the CDN under `podcast/` and is kept for good.
    }
    ```
 
-   Answers `{ created, feedUrl, episode }`. The same `guid` again updates the episode (fix a
+   Answers `{ created, feedUrl, pageUrl, episode }`; `pageUrl` is the episode's page on the
+   site (`www.politicando.pt/podcast/<slug>`), linked from the feed, and never changes. The same `guid` again updates the episode (fix a
    title, a description); podcast apps keep it as the same episode. The mp3's size for the feed is
    read from the CDN, so it's always exact.
 

@@ -11,7 +11,7 @@ import { syncLocalOfficials } from "../places/localOfficials.js";
 import { createDb, type Db } from "./client.js";
 import { createRevalidator } from "../revalidate.js";
 import { uploadStoredMedia } from "../media/images.js";
-import { uploadCover } from "../podcast/feed.js";
+import { fillEpisodeSlugs, uploadCover } from "../podcast/feed.js";
 import { storeFromEnv } from "../storage/objectStore.js";
 import { parties } from "./schema.js";
 
@@ -68,6 +68,10 @@ export const seed = async (db: Db) => {
   const afterVote = await syncAfterVoteNotes(db);
   console.log(JSON.stringify({ budgetAfterVote: afterVote }));
   if (afterVote.changed) await createRevalidator()(["budget"]);
+  // Podcast episodes published before they had a page address get one (src/podcast/feed.ts).
+  const slugged = await fillEpisodeSlugs(db);
+  console.log(JSON.stringify({ podcastEpisodeSlugs: slugged }));
+  if (slugged > 0) await createRevalidator()(["podcast"]);
   // Images uploaded before the CDN (or while R2 was down) move to it. Production only: a local
   // database's test images never reach the public bucket. R2 failing never fails a deploy.
   const store = process.env.NODE_ENV === "production" ? storeFromEnv() : null;

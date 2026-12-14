@@ -1543,6 +1543,8 @@ export const podcastFeedEpisodes = pgTable(
   {
     /** Never changes once published: podcast apps know an episode by it. */
     guid: text().primaryKey(),
+    /** The episode's page on the site, www.politicando.pt/podcast/<slug>: set once, never changed. */
+    slug: text().unique(),
     title: text().notNull(),
     /** HTML allowed (paragraphs and links to the sources), as podcast apps show it. */
     description: text().notNull(),

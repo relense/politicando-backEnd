@@ -672,6 +672,8 @@ describe("platform", () => {
       "/api/v2/places/locate",
       "/api/v2/places/{key}",
       "/api/v2/podcast",
+      "/api/v2/podcast/episodes",
+      "/api/v2/podcast/episodes/{slug}",
       "/api/v2/podcast/latest",
       "/api/v2/predictions/open",
       "/api/v2/predictions/{initiativeId}",
