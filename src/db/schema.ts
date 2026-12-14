@@ -318,6 +318,8 @@ export const deputies = pgTable(
     seatEstimated: boolean("seat_estimated").notNull().default(false),
     /** Official positions, most important first: "Líder do grupo parlamentar", "Presidente da Comissão de…". */
     positions: text().array().notNull().default([]),
+    /** When each of those positions began (the organs file's carDtInicio), by title. */
+    positionDates: jsonb("position_dates").$type<{ title: string; since: string | null }[]>().notNull().default([]),
     /** Rough importance within their party, used to estimate seats. Higher is more prominent. */
     importance: smallint().notNull().default(0),
     /** Role in the parliament itself, such as "Vice-Presidente". */
@@ -457,6 +459,33 @@ export const initiatives = pgTable(
     index("initiatives_topics_idx").using("gin", table.topics),
   ],
 );
+
+/**
+ * What an initiative proposes, in two or three plain sentences («O que propõe»), written by a model
+ * from its official text (src/parliament/initiativeSummary.ts). See docs/parliament-api.md.
+ */
+export const initiativeSummaries = pgTable("initiative_summaries", {
+  initiativeId: integer("initiative_id")
+    .primaryKey()
+    .references(() => initiatives.id, { onDelete: "cascade" }),
+  text: text().notNull(),
+  /** The document it was written from (the initiative's textUrl at the time). */
+  source: text().notNull(),
+  /** Written by a model (true) or a person (false). */
+  automatic: boolean().notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Initiatives whose summary couldn't be written yet, so they're retried later rather than every run. */
+export const initiativeSummaryAttempts = pgTable("initiative_summary_attempts", {
+  initiativeId: integer("initiative_id")
+    .primaryKey()
+    .references(() => initiatives.id, { onDelete: "cascade" }),
+  tries: integer().notNull().default(1),
+  lastError: text("last_error"),
+  triedAt: timestamp("tried_at", { withTimezone: true }).notNull(),
+});
 
 export const initiativeParties = pgTable(
   "initiative_parties",
@@ -1503,6 +1532,31 @@ export const corrections = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index("corrections_date_idx").on(table.date.desc(), table.id.desc())],
+);
+
+/**
+ * Our own podcast feed (GET /podcast.xml, src/podcast/feed.ts): episodes Studio publishes with the
+ * publish key, their mp3 on the CDN under podcast/, kept for good. Not the Spotify list below.
+ */
+export const podcastFeedEpisodes = pgTable(
+  "podcast_feed_episodes",
+  {
+    /** Never changes once published: podcast apps know an episode by it. */
+    guid: text().primaryKey(),
+    title: text().notNull(),
+    /** HTML allowed (paragraphs and links to the sources), as podcast apps show it. */
+    description: text().notNull(),
+    publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
+    durationSeconds: integer("duration_seconds").notNull(),
+    episodeNumber: integer("episode_number"),
+    audioUrl: text("audio_url").notNull(),
+    /** The mp3's exact size, for the enclosure. */
+    audioBytes: integer("audio_bytes").notNull(),
+    imageUrl: text("image_url"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("podcast_feed_episodes_published_idx").on(table.publishedAt.desc())],
 );
 
 /** Our podcast's episodes on Spotify, as the ingest finds them (newest first, from the first one seen). */

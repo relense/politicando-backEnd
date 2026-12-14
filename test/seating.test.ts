@@ -24,7 +24,15 @@ describe("parseLeadership", () => {
         { DetalheOrgao: { nomeSigla: "Comissão de Defesa" }, HistoricoComposicao: [{ depCadId: 1, depSituacao: [open], depCargo: [role("CGP")] }] },
       ],
     });
-    expect(leadership.get(1)).toEqual({ positions: ["Líder do grupo parlamentar", "Presidente da Comissão de Saúde"], score: 155 });
+    expect(leadership.get(1)).toEqual({
+      positions: ["Líder do grupo parlamentar", "Presidente da Comissão de Saúde"],
+      // When each began: the open post's carDtInicio.
+      positionDates: [
+        { title: "Líder do grupo parlamentar", since: "2025-06-03" },
+        { title: "Presidente da Comissão de Saúde", since: "2025-06-03" },
+      ],
+      score: 155,
+    });
     expect(leadership.has(2)).toBe(false);
     expect(leadership.get(3)?.positions).toEqual(["Líder do grupo parlamentar"]);
     expect(leadership.has(4)).toBe(false);
@@ -43,6 +51,7 @@ describe("importanceOf", () => {
     // Party leadership isn't stored: currentPositions adds it when served, seatingImportance when seats are estimated.
     expect(importanceOf({ id: 6535, situation: "Efetivo", pastLegislatures: ["XVI", "XV"] }, leadership)).toEqual({
       positions: [],
+      positionDates: [],
       score: 6,
     });
     expect(seatingImportance(6535, 6)).toBe(116);

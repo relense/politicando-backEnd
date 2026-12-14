@@ -11,6 +11,7 @@ import { syncLocalOfficials } from "../places/localOfficials.js";
 import { createDb, type Db } from "./client.js";
 import { createRevalidator } from "../revalidate.js";
 import { uploadStoredMedia } from "../media/images.js";
+import { uploadCover } from "../podcast/feed.js";
 import { storeFromEnv } from "../storage/objectStore.js";
 import { parties } from "./schema.js";
 
@@ -73,6 +74,8 @@ export const seed = async (db: Db) => {
   if (store) {
     try {
       console.log(JSON.stringify({ mediaToCdn: await uploadStoredMedia(db, store) }));
+      // The podcast feed's cover (src/podcast/feed.ts), uploaded once per version of the file.
+      console.log(JSON.stringify({ podcastCover: await uploadCover(store) }));
     } catch (error) {
       console.warn(`Images not copied to the CDN this time: ${String(error)}`);
     }

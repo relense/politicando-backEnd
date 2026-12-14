@@ -116,6 +116,45 @@ public address when it's published. The video goes straight to the CDN; the API 
 - Errors: 401 `invalid_key`; 400 for another type; 503 `storage_unavailable` when the API has no
   R2 settings; 429 past 30 a minute.
 
+## The podcast feed
+
+Same header. Our own feed, **`https://api.politicando.pt/podcast.xml`**, for every podcast app
+(Apple, Spotify, YouTube Music, Pocket Casts…). Its address never changes. Each mp3 goes straight
+to the CDN under `podcast/` and is kept for good.
+
+1. `POST /api/v2/publish/podcast/upload` with `{"contentType":"audio/mpeg"}` returns
+   `{ uploadUrl, url, uploadBefore }`.
+2. PUT the mp3 to `uploadUrl` within an hour, as the raw body:
+   `curl -X PUT "$UPLOAD_URL" -H "Content-Type: audio/mpeg" --data-binary @episodio.mp3`
+3. `POST /api/v2/publish/podcast` with the episode:
+
+   ```jsonc
+   {
+     "audioUrl": "https://cdn.politicando.pt/podcast/episodes/<uuid>.mp3",   // the url from step 1
+     "title": "Bruno Nunes sai do Chega, Educação em debate…",
+     "description": "<p>…</p><p>Fontes: <a href=\"…\">…</a></p>",           // HTML allowed
+     "durationSeconds": 312,
+     "episodeNumber": 19,                                                   // optional
+     "guid": "7b08ddad-…",            // optional: keep the old feed's when importing; new episodes get one
+     "publishedAt": "2026-12-14T07:30:01Z",   // optional: default now; a future date holds it back until then
+     "imageUrl": "https://…"          // optional: the episode's own square cover
+   }
+   ```
+
+   Answers `{ created, feedUrl, episode }`. The same `guid` again updates the episode (fix a
+   title, a description); podcast apps keep it as the same episode. The mp3's size for the feed is
+   read from the CDN, so it's always exact.
+
+- `GET /api/v2/publish/podcast`: every episode, newest first (scheduled ones too), to check an import.
+- `DELETE /api/v2/publish/podcast/:guid`: takes an episode out of the feed (the mp3 stays).
+- Errors: 400 `invalid_audio` (not one of our `podcast/…mp3` addresses), 400 `audio_missing`
+  (the PUT didn't happen), 401 `invalid_key`, 503 `storage_unavailable` (no R2 settings).
+- **Importing the old feed** (anchor.fm, 19 episodes): for each, download its mp3, upload it
+  (steps 1–2), and publish with its original `guid`, `pubDate` as `publishedAt`, title and
+  description. Then check with `GET /api/v2/publish/podcast` and the Cast Feed Validator.
+- **Moving the subscribers** is the owner's, later: in Spotify for Creators, the old feed's
+  301 redirect to our feed (it also sets `itunes:new-feed-url`). Only after the import is checked.
+
 ## State Budget summaries ("O que muda")
 
 Same header. Plain summaries of the Budget's amendment proposals (`docs/budget-api.md`), written

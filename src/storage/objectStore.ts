@@ -17,6 +17,10 @@ export interface ObjectStore {
   /** An address the holder can PUT one file to, for `expiresInSeconds`. */
   presignPut(key: string, contentType: string, expiresInSeconds: number): Promise<string>;
   publicUrl(key: string): string;
+  /** A stored file's size and type; null when there's none. */
+  head(key: string): Promise<{ size: number; contentType: string | null } | null>;
+  /** The key of one of our public addresses; null for any other address. */
+  keyOf(url: string): string | null;
 }
 
 export const IMMUTABLE = "public, max-age=31536000, immutable";
@@ -41,12 +45,29 @@ export const loadR2Config = (env: NodeJS.ProcessEnv = process.env): R2Config | n
 
 const encodeKey = (key: string) => key.split("/").map(encodeURIComponent).join("/");
 
+const keyOf = (base: string, url: string) => {
+  if (!url.startsWith(`${base}/`)) return null;
+  try {
+    const key = url.slice(base.length + 1).split("/").map(decodeURIComponent).join("/");
+    return key && !key.split("/").includes("..") && !/[?#]/.test(url) ? key : null;
+  } catch {
+    return null;
+  }
+};
+
 export const createR2Store = (config: R2Config, fetchImpl: typeof fetch = fetch): ObjectStore => {
   const aws = new AwsClient({ accessKeyId: config.R2_ACCESS_KEY_ID, secretAccessKey: config.R2_SECRET_ACCESS_KEY, service: "s3", region: "auto" });
   const objectUrl = (key: string) => `https://${config.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${config.R2_BUCKET}/${encodeKey(key)}`;
   const publicUrl = (key: string) => `${config.R2_PUBLIC_URL}/${encodeKey(key)}`;
   return {
     publicUrl,
+    keyOf: (url) => keyOf(config.R2_PUBLIC_URL, url),
+    head: async (key) => {
+      const response = await fetchImpl(await aws.sign(objectUrl(key), { method: "HEAD" }));
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`R2 HEAD of ${key} failed: HTTP ${response.status}`);
+      return { size: Number(response.headers.get("content-length") ?? 0), contentType: response.headers.get("content-type") };
+    },
     put: async (key, body, contentType) => {
       const request = await aws.sign(objectUrl(key), {
         method: "PUT",
@@ -78,6 +99,11 @@ export const createMemoryStore = (base = "https://cdn.test") => {
   const store: ObjectStore & { files: typeof files } = {
     files,
     publicUrl: (key) => `${base}/${encodeKey(key)}`,
+    keyOf: (url) => keyOf(base, url),
+    head: async (key) => {
+      const file = files.get(key);
+      return file ? { size: file.body.length, contentType: file.contentType } : null;
+    },
     put: async (key, body, contentType) => {
       files.set(key, { body, contentType });
       return store.publicUrl(key);

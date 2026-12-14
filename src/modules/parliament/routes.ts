@@ -3,12 +3,13 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { STAGE_GROUP, STAGE_GROUP_SQL, STAGE_GROUPS, TOPICS, plainStatus, plainTitle, plainType, type PlainStatusInput } from "../../parliament/plain.js";
 import type { Db } from "../../db/client.js";
-import { articles, deputies, initiatives, parties, type VoteRecord } from "../../db/schema.js";
+import { articles, deputies, initiatives, parties, type VoteRecord, initiativeSummaries } from "../../db/schema.js";
 import { ApiError, notFound } from "../../errors.js";
 import { ASOF_DESCRIPTION, parliamentAsOf } from "../../parliament/asOf.js";
 import { deputyVote, groupOn, groupPosition, wasSitting } from "../../parliament/deputyVotes.js";
 import { partySlugForGroup } from "../../parliament/groups.js";
-import { currentPositions } from "../../parliament/leadership.js";
+import { currentPositions, positionSince } from "../../parliament/leadership.js";
+import { deputyPage } from "../../people/path.js";
 import { PRESIDENTS } from "../../presidency/presidents.js";
 import { SEAT_MAP_HEIGHT, SEAT_MAP_LEGISLATURE, SEAT_MAP_SOURCE, SEATS } from "../../parliament/seatMap.js";
 import { articleColumns, articleSchema, decodeOffset, encodeOffset } from "../articles/routes.js";
@@ -458,6 +459,9 @@ export const parliamentRoutes =
                 z.object({ name: z.string(), acronym: z.string(), membership: z.string(), role: z.string().nullable() }),
               ),
               pastLegislatures: z.array(z.string()),
+              positionDates: z
+                .array(z.object({ title: z.string(), since: z.string().nullable(), source: z.string().nullable() }))
+                .describe("When each of `positions` began (same titles, same order), with the source that says so; since and source null when none does"),
               links: z
                 .array(z.object({ network: z.string(), url: z.string() }))
                 .describe('Official site, Wikipedia, X, Instagram, Facebook and Wikidata (network: "Website", "Wikipedia", "X"…), from Wikidata. For schema.org sameAs'),
@@ -490,12 +494,14 @@ export const parliamentRoutes =
             committees: deputies.committees,
             pastLegislatures: deputies.pastLegislatures,
             links: deputies.wikidataLinks,
+            storedPositionDates: deputies.positionDates,
           })
           .from(deputies)
           .leftJoin(parties, eq(parties.id, deputies.partyId))
           .where(eq(deputies.id, id));
         if (!row) throw notFound("Deputy");
         row.positions = currentPositions(row.id, row.positions);
+        const positionDates = positionSince(row.id, row.positions, row.storedPositionDates, deputyPage(row.id));
 
         const authored = sql`exists (
           select 1 from initiative_deputies idp
@@ -524,11 +530,12 @@ export const parliamentRoutes =
           .orderBy(desc(articles.publishedAt), desc(articles.id))
           .limit(10);
 
-        const { partyAcronym, partyName, ...deputy } = row;
+        const { partyAcronym, partyName, storedPositionDates: _stored, ...deputy } = row;
         return {
           ...deputy,
           asOf: await parliamentAsOf(db),
           photoUrl: deputyPhoto(await cdnImages(db), deputy.id),
+          positionDates,
           partyInfo:
             deputy.party && partyAcronym && partyName
               ? { slug: deputy.party, acronym: partyAcronym, name: partyName }
@@ -826,6 +833,15 @@ export const parliamentRoutes =
                 }),
               ),
               articles: z.array(articleSchema).describe("Latest 10 news articles about it (approximate)"),
+              summary: z
+                .object({
+                  text: z.string().describe("What it proposes, in two or three neutral sentences (European Portuguese)"),
+                  source: z.string().describe("The document it was written from (normally textUrl)"),
+                  generated: z.boolean().describe("Written by AI: say so discreetly"),
+                  updatedAt: z.string().describe("YYYY-MM-DD"),
+                })
+                .nullable()
+                .describe("«O que propõe»; null until there's a text to read it from"),
             }),
             400: errorSchema,
             404: errorSchema,
@@ -849,7 +865,15 @@ export const parliamentRoutes =
         const [summary] = await summarizeInitiatives(db)([row]);
         const seatsOf = await seatsOnDate(db);
         const votes = row.votes.map((vote) => countVote({ ...vote, absent: vote.absent ?? [], named: vote.named ?? [] }, seatsOf(vote.date)));
-        return { ...summary!, votes, articles: news.map((a) => ({ ...a, publishedAt: a.publishedAt.toISOString() })) };
+        const [proposes] = await db.select().from(initiativeSummaries).where(eq(initiativeSummaries.initiativeId, row.id));
+        return {
+          ...summary!,
+          votes,
+          articles: news.map((a) => ({ ...a, publishedAt: a.publishedAt.toISOString() })),
+          summary: proposes
+            ? { text: proposes.text, source: proposes.source, generated: proposes.automatic, updatedAt: proposes.updatedAt.toISOString().slice(0, 10) }
+            : null,
+        };
       },
     );
 

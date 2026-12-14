@@ -689,6 +689,7 @@ describe("platform", () => {
       "/api/v2/today",
       "/api/v2/votes",
       "/media/{file}",
+      "/podcast.xml",
     ]);
   });
 });
