@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { budgetProposals, budgetSources, budgetVotes } from "../db/schema.js";
 import { findFolderLink } from "../parliament/openData.js";
-import { fetchText, fetchWithRetry, RETRY_DELAYS_MS, SourceUnavailableError } from "../ingestion/retry.js";
+import { fetchText, fetchWithRetry, isSourceOutage, RETRY_DELAYS_MS, SourceUnavailableError } from "../ingestion/retry.js";
 import { fileOf, recordImport } from "../sources/importLog.js";
 import { parseProposals } from "./parse.js";
 
@@ -120,6 +120,11 @@ export const syncBudget = async (
   const warnings: string[] = [];
   const unavailable: string[] = [];
   const failed: string[] = [];
+  /** A folder or file parlamento.pt couldn't serve, even after retries (5xx, timeouts): their outage. */
+  const outOfReach = (what: string, error: unknown) => {
+    const message = `${what}: ${error instanceof Error ? error.message : String(error)}`;
+    (isSourceOutage(error) ? unavailable : warnings).push(message);
+  };
   for (const legislature of wanted) {
     const folder = findFolderLink(page, legislature);
     if (!folder) {
@@ -130,7 +135,7 @@ export const syncBudget = async (
     try {
       files = findProposalFiles(await get(folder));
     } catch (error) {
-      warnings.push(`${legislature} folder: ${error instanceof Error ? error.message : String(error)}`);
+      outOfReach(`${legislature} folder`, error);
       continue;
     }
     for (const file of files) {
@@ -150,11 +155,12 @@ export const syncBudget = async (
           failed.push(`OE${file.year}: ${error instanceof Error ? error.message : String(error)}`);
         }
       } catch (error) {
-        warnings.push(`OE${file.year}: ${error instanceof Error ? error.message : String(error)}`);
+        outOfReach(`OE${file.year}`, error);
       }
     }
   }
-  // Every file answered with a web page: their file server is down, not our import.
+  // Nothing could be read and all of it was their side (a 5xx folder or file after retries, or files
+  // answered with a web page): parlamento.pt is down, not our import. The run is skipped, not failed.
   if (results.length === 0 && warnings.length === 0 && unavailable.length > 0) throw new SourceUnavailableError(unavailable.join("; "));
   warnings.push(...unavailable);
   return { results, warnings, failed };

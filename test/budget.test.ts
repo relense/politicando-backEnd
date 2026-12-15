@@ -197,8 +197,13 @@ describe("syncing a Budget", () => {
 
     const brokenFolder = (async (input: string | URL | Request) =>
       String(input).includes("DAOE.aspx?t=17") ? new Response("busy", { status: 503 }) : site(() => text)(input)) as typeof fetch;
-    expect(await syncBudget(db, { legislatures: ["XVII"], fetchFn: brokenFolder, retryDelaysMs: [0] })).toEqual({
-      results: [], failed: [], warnings: ["XVII folder: HTTP 503 for https://www.parlamento.pt/Cidadania/Paginas/DAOE.aspx?t=17&Path=b"],
+    // The folder still answering 503 after the retries is parlamento.pt being down: an outage (the run is skipped), not a failure.
+    await expect(syncBudget(db, { legislatures: ["XVII"], fetchFn: brokenFolder, retryDelaysMs: [0] })).rejects.toThrow(SourceUnavailableError);
+    // A folder that answers 404 is a change on their side worth failing over: still a warning.
+    const goneFolder = (async (input: string | URL | Request) =>
+      String(input).includes("DAOE.aspx?t=17") ? new Response("gone", { status: 404 }) : site(() => text)(input)) as typeof fetch;
+    expect(await syncBudget(db, { legislatures: ["XVII"], fetchFn: goneFolder, retryDelaysMs: [0] })).toEqual({
+      results: [], failed: [], warnings: ["XVII folder: HTTP 404 for https://www.parlamento.pt/Cidadania/Paginas/DAOE.aspx?t=17&Path=b"],
     });
   });
 
