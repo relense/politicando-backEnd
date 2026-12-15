@@ -1,8 +1,10 @@
-import { and, asc, desc, eq, gt, isNotNull, lt, lte, sql } from "drizzle-orm";
+import { and, asc, between, desc, eq, gt, isNotNull, lt, lte, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../../db/client.js";
-import { podcastEpisodes, podcastFeedEpisodes } from "../../db/schema.js";
+import { editorialPosts, parties, podcastEpisodes, podcastFeedEpisodes } from "../../db/schema.js";
+import { TOPICS } from "../../parliament/plain.js";
+import { readingMinutes } from "../editorial/routes.js";
 import { notFound } from "../../errors.js";
 import { matchesText } from "../search.js";
 import { errorSchema } from "../shared.js";
@@ -51,8 +53,29 @@ const pageEpisodeSchema = z.object({
   imageUrl: z.string().nullable().describe("The episode's own cover, else the show's (cdn.politicando.pt)"),
   audioUrl: z.string().describe("The mp3 on our CDN, for an <audio> player (byte ranges supported)"),
   audioBytes: z.number(),
+  parties: z.array(z.object({ slug: z.string(), acronym: z.string(), name: z.string() })).describe("Parties it covers, in Studio's order; [] when none"),
+  topics: z.array(z.object({ slug: z.string(), label: z.string() })).describe("Topics, with the same slugs as on initiatives; [] when none"),
+  chapters: z.array(z.object({ start: z.number(), title: z.string() })).describe("In order, start in seconds, the first at 0; [] when none"),
+  spotifyUrl: z.string().nullable().describe("The same episode on Spotify; null until Spotify has it (usually within the hour)"),
   ...productionSchema,
 });
+const relatedSchema = z
+  .object({ kind: z.literal("editorial"), slug: z.string(), title: z.string(), excerpt: z.string(), readingMinutes: z.number() })
+  .nullable();
+/** Spotify's copy of a feed episode is the one published closest to it, within this many hours. */
+const SPOTIFY_MATCH_HOURS = 6;
+const HOUR = 60 * 60 * 1000;
+const topicLabels = new Map(TOPICS.map((t) => [t.slug, t.label]));
+/** A blog post's first words, for an excerpt: Markdown and links left out. */
+const excerptOf = (markdown: string, max = 240) => {
+  const text = markdown
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^#+\s.*$/gm, " ")
+    .replace(/[*_`>#~|]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length <= max ? text : `${text.slice(0, max - 1).replace(/\s+\S*$/, "")}…`;
+};
 const neighbourSchema = z.object({ slug: z.string(), title: z.string() }).nullable();
 
 export const podcastRoutes =
@@ -61,7 +84,42 @@ export const podcastRoutes =
     // Our own feed's episodes (GET /podcast.xml), for the site's /podcast pages. Only those
     // already out and with a page address.
     const listed = () => and(isNotNull(podcastFeedEpisodes.slug), lte(podcastFeedEpisodes.publishedAt, new Date()));
-    const presentPage = async (e: typeof podcastFeedEpisodes.$inferSelect) => ({
+    type FeedRow = typeof podcastFeedEpisodes.$inferSelect;
+    /** Each episode's copy on Spotify (read by the ingest), matched by when it came out. */
+    const spotifyIds = async (rows: { guid: string; publishedAt: Date }[]) => {
+      if (rows.length === 0) return new Map<string, string>();
+      const times = rows.map((r) => r.publishedAt.getTime());
+      const window = SPOTIFY_MATCH_HOURS * HOUR;
+      const spotify = await db
+        .select({ id: podcastEpisodes.id, publishedAt: podcastEpisodes.publishedAt })
+        .from(podcastEpisodes)
+        .where(between(podcastEpisodes.publishedAt, new Date(Math.min(...times) - window), new Date(Math.max(...times) + window)));
+      const ids = new Map<string, string>();
+      for (const row of rows) {
+        let best: { id: string; gap: number } | null = null;
+        for (const s of spotify) {
+          const gap = Math.abs(s.publishedAt.getTime() - row.publishedAt.getTime());
+          if (gap <= window && (!best || gap < best.gap)) best = { id: s.id, gap };
+        }
+        if (best) ids.set(row.guid, best.id);
+      }
+      return ids;
+    };
+    const partyAcronyms = async () =>
+      new Map((await db.select({ slug: parties.slug, acronym: parties.acronym, name: parties.name }).from(parties)).map((p) => [p.slug, p]));
+    const presentPages = async (rows: FeedRow[]) => {
+      const [spotify, acronyms] = await Promise.all([spotifyIds(rows), partyAcronyms()]);
+      return Promise.all(
+        rows.map(async (e) => ({
+          ...(await presentPage(e)),
+          parties: e.parties.filter((slug) => acronyms.has(slug)).map((slug) => ({ slug, acronym: acronyms.get(slug)!.acronym, name: acronyms.get(slug)!.name })),
+          topics: e.topics.filter((slug) => topicLabels.has(slug)).map((slug) => ({ slug, label: topicLabels.get(slug)! })),
+          chapters: e.chapters,
+          spotifyUrl: spotify.has(e.guid) ? episodeUrl(spotify.get(e.guid)!) : null,
+        })),
+      );
+    };
+    const presentPage = async (e: FeedRow) => ({
       slug: e.slug!,
       url: episodePageUrl(e.slug!),
       title: e.title,
@@ -103,7 +161,7 @@ export const podcastRoutes =
           db.select({ total: sql<number>`count(*)::int` }).from(podcastFeedEpisodes).where(listed()),
         ]);
         reply.header("Cache-Control", "public, max-age=60");
-        return { feedUrl: FEED_URL, items: await Promise.all(rows.map(presentPage)), total, page, limit };
+        return { feedUrl: FEED_URL, items: await presentPages(rows), total, page, limit };
       },
     );
 
@@ -117,6 +175,8 @@ export const podcastRoutes =
           response: {
             200: pageEpisodeSchema.extend({
               descriptionHtml: z.string().describe("The show notes with links to the sources: HTML, sanitize before rendering"),
+              scriptHtml: z.string().nullable().describe("The script as read (same tags as descriptionHtml); null when there's none"),
+              related: relatedSchema.describe("A blog post about the episode's main story, for «Ler mais»; null when there's none"),
               previous: neighbourSchema.describe("The episode before this one"),
               next: neighbourSchema.describe("The episode after this one"),
             }),
@@ -128,14 +188,25 @@ export const podcastRoutes =
         const [e] = await db.select().from(podcastFeedEpisodes).where(and(listed(), eq(podcastFeedEpisodes.slug, request.params.slug)));
         if (!e) throw notFound("Podcast episode");
         const neighbour = { slug: podcastFeedEpisodes.slug, title: podcastFeedEpisodes.title };
-        const [[before], [after]] = await Promise.all([
+        const [[before], [after], [post], [page]] = await Promise.all([
           db.select(neighbour).from(podcastFeedEpisodes).where(and(listed(), lt(podcastFeedEpisodes.publishedAt, e.publishedAt))).orderBy(desc(podcastFeedEpisodes.publishedAt)).limit(1),
           db.select(neighbour).from(podcastFeedEpisodes).where(and(listed(), gt(podcastFeedEpisodes.publishedAt, e.publishedAt))).orderBy(asc(podcastFeedEpisodes.publishedAt)).limit(1),
+          e.relatedPostSlug
+            ? db
+                .select({ slug: editorialPosts.slug, title: editorialPosts.title, subtitle: editorialPosts.subtitle, body: editorialPosts.body })
+                .from(editorialPosts)
+                .where(and(eq(editorialPosts.slug, e.relatedPostSlug), eq(editorialPosts.status, "published"), lte(editorialPosts.publishedAt, new Date())))
+            : Promise.resolve([]),
+          presentPages([e]),
         ]);
         reply.header("Cache-Control", "public, max-age=60");
         return {
-          ...(await presentPage(e)),
+          ...page!,
           descriptionHtml: e.description,
+          scriptHtml: e.scriptHtml,
+          related: post
+            ? { kind: "editorial" as const, slug: post.slug, title: post.title, excerpt: post.subtitle ?? excerptOf(post.body), readingMinutes: readingMinutes(post.body) }
+            : null,
           previous: before ? { slug: before.slug!, title: before.title } : null,
           next: after ? { slug: after.slug!, title: after.title } : null,
         };
@@ -207,6 +278,7 @@ export const podcastRoutes =
               episodeNumber: z.number().nullable().describe("Spotify doesn't number episodes: null for now"),
               imageUrl: z.string().nullable().describe("The cover: our CDN copy (cdn.politicando.pt), else Spotify's 640px image"),
               spotifyUrl: z.string().nullable().describe("The episode on open.spotify.com"),
+              slug: z.string().nullable().describe("Its page on the site, /podcast/<slug>; null if it isn't in our feed"),
               ...productionSchema,
             }),
             404: errorSchema,
@@ -216,7 +288,15 @@ export const podcastRoutes =
       async () => {
         const [r] = await db.select().from(podcastEpisodes).orderBy(desc(podcastEpisodes.publishedAt)).limit(1);
         if (!r) throw notFound("Podcast episode");
+        const window = SPOTIFY_MATCH_HOURS * HOUR;
+        const [ours] = await db
+          .select({ slug: podcastFeedEpisodes.slug })
+          .from(podcastFeedEpisodes)
+          .where(and(listed(), between(podcastFeedEpisodes.publishedAt, new Date(r.publishedAt.getTime() - window), new Date(r.publishedAt.getTime() + window))))
+          .orderBy(sql`abs(extract(epoch from ${podcastFeedEpisodes.publishedAt} - ${r.publishedAt.toISOString()}::timestamptz))`)
+          .limit(1);
         return {
+          slug: ours?.slug ?? null,
           title: r.title,
           publishedAt: r.publishedAt.toISOString(),
           durationSeconds: r.durationSeconds,
