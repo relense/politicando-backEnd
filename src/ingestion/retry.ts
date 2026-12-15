@@ -37,8 +37,15 @@ export class SourceUnavailableError extends Error {
   }
 }
 
-/** The source was down, not our code wrong: unavailable, or still failing after the retries. */
-export const isSourceOutage = (error: unknown) => error instanceof SourceUnavailableError || isTransient(error);
+/**
+ * The source was down, not our code wrong: unavailable, still failing after the retries, or
+ * refusing us with a 403. parlamento.pt's firewall at times answers our server's requests with
+ * 403 for an hour or more while the same pages open fine elsewhere (December 2026, the agenda and
+ * Budget jobs): nothing to fix on our side, so the next run tries again. Not worth retrying
+ * within a run (it lasts too long), and a 404 or other 4xx still fails.
+ */
+export const isSourceOutage = (error: unknown) =>
+  error instanceof SourceUnavailableError || isTransient(error) || (error instanceof HttpError && error.status === 403);
 
 export interface RetryOptions {
   delaysMs?: readonly number[];

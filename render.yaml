@@ -185,12 +185,15 @@ services:
     runtime: docker
     region: frankfurt
     plan: starter
-    schedule: "30 7 * * *"
+    # Twice a day: the Diário da República's feed only lists the day's acts, and supplements come out
+    # during the day; the evening run catches those (src/government/delegations.ts).
+    schedule: "30 7,22 * * *"
     dockerCommand: node dist/jobs/syncGovernment.js
     envVars:
       - key: DATABASE_URL
         fromDatabase: { name: politicando-db, property: connectionString }
-      # What each ministry and minister does (from the organic decree-law) and «Na prática» sentences,
+      # What each ministry, minister and secretary of state does (from the organic decree-law and the
+      # delegation despachos) and «Na prática» sentences,
       # written by Claude (src/government/roles.ts, practice.ts). Without it: no role texts, headlines only.
       - key: ANTHROPIC_API_KEY
         sync: false
@@ -202,14 +205,16 @@ services:
       - key: REVALIDATE_SECRET
         sync: false
 
-  # The political calendar: parliament, President, European Parliament. Every 3 hours from 06:20 to 21:20 UTC,
-  # since the parliament's and the President's agendas change during the day.
+  # The political calendar: parliament, President, European Parliament. Twice a day, 06:20 and 15:20 UTC:
+  # the plenary agenda is set weekly, committee meetings a day or two ahead, and the President's the day
+  # before or that morning, so a morning run and an afternoon catch-up cover them (fewer requests to
+  # parlamento.pt, whose firewall at times refuses our server).
   - type: cron
     name: politicando-agenda
     runtime: docker
     region: frankfurt
     plan: starter
-    schedule: "20 6-21/3 * * *"
+    schedule: "20 6,15 * * *"
     dockerCommand: node dist/jobs/syncAgenda.js
     envVars:
       - key: DATABASE_URL

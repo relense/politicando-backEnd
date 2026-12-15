@@ -12,12 +12,17 @@ import { PORTAL_SITEMAP } from "../government/portal.js";
 import { BIOGRAPHY_URL } from "../presidency/presidents.js";
 import { practiceWriterFromEnv, syncGovernmentPractice } from "../government/practice.js";
 import { roleWriterFromEnv, syncGovernmentRoles } from "../government/roles.js";
+import { secretaryWriterFromEnv, syncGovernmentDelegations, syncSecretaryRoles } from "../government/delegations.js";
+import { startRun } from "./runLog.js";
+import { WATCHED } from "./watched.js";
 
 /** How far back to look for news that new members of the Government now match. */
 const RELINK_DAYS = 30;
 
 const config = loadDatabaseConfig();
 const { db, pool } = createDb(config.DATABASE_URL);
+// Whether this run changed anything, in the run log (src/jobs/runLog.ts).
+const run = await startRun(db, "government-sync", WATCHED["government-sync"]());
 const client = createPoliteClient();
 
 // Every page read from the two official sites goes in the import log (src/sources/importLog.ts).
@@ -41,6 +46,17 @@ const steps: [string, () => Promise<{ warnings: string[] }>][] = [
       const writer = roleWriterFromEnv();
       if (!writer) return { skipped: "ANTHROPIC_API_KEY not set", warnings: [] };
       return syncGovernmentRoles(db, { client, writer });
+    },
+  ],
+  // The despachos delegating powers in secretaries of state (Diário da República, 2.ª série).
+  ["Government delegations", async () => syncGovernmentDelegations(db, { client })],
+  // What each secretary of state does, from those despachos (written by a model: needs ANTHROPIC_API_KEY).
+  [
+    "Secretaries' roles",
+    async () => {
+      const writer = secretaryWriterFromEnv();
+      if (!writer) return { skipped: "ANTHROPIC_API_KEY not set", warnings: [] };
+      return syncSecretaryRoles(db, { writer });
     },
   ],
   // «Na prática»: the Government's news and communiqués, by member (the text needs ANTHROPIC_API_KEY; without it, the headline).
@@ -84,5 +100,6 @@ try {
   }
   await createRevalidator()(["government", "news"]);
 } finally {
+  await run.finish();
   await pool.end();
 }

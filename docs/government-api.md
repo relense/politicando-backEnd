@@ -92,8 +92,13 @@ For readers who know nothing about politics. Each ministry in `GET /government` 
 ```
 
 - Every member (minister, secretary of state, former) has `summary`: the «O que faz» line, or
-  `null` when not written yet. **Secretaries of state are `null` for now**: what each one
-  handles is set by their own delegation order (despacho), not by the organic decree-law.
+  `null` when not written yet.
+- **Secretaries of state** have no powers of their own: their minister (or the Prime Minister)
+  delegates them by a despacho in the Diário da República, 2.ª série. Their `summary` and `role`
+  are written strictly from the despacho(s) delegating in their post since they took office, and
+  link to it. A secretary of state whose despacho hasn't been found stays `null` (nothing is
+  guessed from the title). New and amended delegations are picked up from the Diário da
+  República's daily feed (twice a day), and the texts are written again when they change.
 - Where it comes from: a daily job reads the Government's organic decree-law (Decreto-Lei
   n.º 87-A/2025, and the paragraphs later decrees rewrote) from the Diário da República, and an
   AI model writes these texts strictly from the ministry's article. They're stored: the page
@@ -140,7 +145,11 @@ Also (new):
   ]
 ```
 
-- `role` is `null` for secretaries of state for now (see above), and until the job has run.
+- `role` is `null` until the job has run, and for a secretary of state with no delegation found
+  yet. A secretary of state's `source` is their despacho: `{ "label": "Despacho n.º 8869-D/2025",
+  "url": "https://diariodarepublica.pt/dr/detalhe/despacho/…" }` (or the despacho's PDF on
+  files.diariodarepublica.pt); with amendments, `"Despacho n.º 8869-D/2025 e Despacho n.º 120/2026"`.
+  `titleNote` is always `null` for them.
 - `titleNote` only where the law itself says what the word implies: for «de Estado» (the
   ministers' order in the law, and who stands in for the Prime Minister). The law says nothing
   about «Adjunto», so there's no note for it.

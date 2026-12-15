@@ -5,6 +5,8 @@ import { createPoliteClient } from "../ingestion/politeClient.js";
 import { scanLeadershipNews } from "../parties/watch/news.js";
 import { leadershipReaderFromEnv } from "../parties/watch/reader.js";
 import { checkPartySites } from "../parties/watch/sites.js";
+import { startRun } from "./runLog.js";
+import { WATCHED } from "./watched.js";
 
 /*
  * The party leadership watch (docs/leadership-watch.md).
@@ -39,6 +41,8 @@ if (since && Number.isNaN(since.getTime())) {
 }
 
 const { db, pool } = createDb(loadDatabaseConfig().DATABASE_URL);
+// Whether this run changed anything, in the run log (src/jobs/runLog.ts).
+const run = await startRun(db, "leaders", WATCHED["leaders"]());
 const client = createPoliteClient();
 const dryRun = values["dry-run"];
 try {
@@ -55,5 +59,6 @@ try {
   console.error("Leadership watch failed:", error);
   process.exitCode = 1;
 } finally {
+  await run.finish();
   await pool.end();
 }
