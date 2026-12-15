@@ -2,7 +2,7 @@ import { XMLParser } from "fast-xml-parser";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { eq } from "drizzle-orm";
-import { podcastFeedEpisodes } from "../src/db/schema.js";
+import { editorialPosts, podcastEpisodes, podcastFeedEpisodes } from "../src/db/schema.js";
 import { coverKey, episodeSlug, fillEpisodeSlugs, uploadCover } from "../src/podcast/feed.js";
 import { createMemoryStore } from "../src/storage/objectStore.js";
 import { createTestDb, resetDb } from "./helpers.js";
@@ -191,5 +191,51 @@ describe("podcast feed", () => {
     expect(await fillEpisodeSlugs(db)).toBe(0);
     const rows = await db.select({ guid: podcastFeedEpisodes.guid, slug: podcastFeedEpisodes.slug }).from(podcastFeedEpisodes);
     expect(Object.fromEntries(rows.map((r) => [r.guid, r.slug]))).toEqual({ old: "2026-11-18-primeiro", new: "2026-11-19-segundo" });
+  });
+
+  it("shows chips, chapters, the script, a related post and the Spotify copy; refuses bad ones", async () => {
+    const audioUrl = await uploadMp3(1000);
+    const base = { audioUrl, title: "14 dez. · Bruno Nunes sai do Chega", description: "<p>x</p>", durationSeconds: 300, publishedAt: "2026-12-14T07:30:01Z" };
+    const bad = async (extra: object) => (await post("/publish/podcast", { ...base, ...extra })).json().error?.code;
+    expect(await bad({ parties: ["ps", "nope"] })).toBe("unknown_party");
+    expect(await bad({ topics: ["saude", "nope"] })).toBe("unknown_topic");
+    expect(await bad({ chapters: [{ start: 5, title: "a" }] })).toBe("invalid_chapters");
+    expect(await bad({ chapters: [{ start: 0, title: "a" }, { start: 0, title: "b" }] })).toBe("invalid_chapters");
+    expect(await bad({ chapters: [{ start: 0, title: "a" }, { start: 300, title: "b" }] })).toBe("invalid_chapters");
+    expect(await bad({ relatedPostSlug: "nao-existe" })).toBe("unknown_post");
+
+    await db.insert(editorialPosts).values({ slug: "bruno-nunes", kind: "article", title: "Bruno Nunes deixa o Chega", body: "## Contexto\n\nO deputado [saiu](https://x.pt) do partido. " + "palavra ".repeat(390), authorName: "Politicando", status: "draft" });
+    const ok = await post("/publish/podcast", {
+      ...base, guid: "g", parties: ["chega", "ps"], topics: ["educacao"], scriptHtml: "<p>Bom dia.</p>", relatedPostSlug: "bruno-nunes",
+      chapters: [{ start: 0, title: "Abertura" }, { start: 70, title: "Reações à reforma da Educação" }],
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().episode).toMatchObject({ parties: ["chega", "ps"], relatedPostSlug: "bruno-nunes" });
+    // Spotify's copy came out a minute later; another, days before, isn't it.
+    await db.insert(podcastEpisodes).values([
+      { id: "sp1", title: "Bruno Nunes sai do Chega", publishedAt: new Date("2026-12-14T07:31:00Z") },
+      { id: "sp0", title: "Antes", publishedAt: new Date("2026-12-11T07:30:00Z") },
+    ]);
+
+    const slug = "2026-12-14-bruno-nunes-sai-do-chega";
+    const detail = async () => (await app.inject({ method: "GET", url: `/api/v2/podcast/episodes/${slug}` })).json();
+    expect(await detail()).toMatchObject({
+      parties: [{ slug: "chega", acronym: "CH", name: "CHEGA" }, { slug: "ps", acronym: "PS", name: "Partido Socialista" }],
+      topics: [{ slug: "educacao", label: "Educação" }],
+      chapters: [{ start: 0, title: "Abertura" }, { start: 70, title: "Reações à reforma da Educação" }],
+      scriptHtml: "<p>Bom dia.</p>",
+      spotifyUrl: "https://open.spotify.com/episode/sp1",
+      related: null, // the post is still a draft
+    });
+    await db.update(editorialPosts).set({ status: "published", publishedAt: new Date("2026-12-14T08:00:00Z") }).where(eq(editorialPosts.slug, "bruno-nunes"));
+    expect((await detail()).related).toEqual({ kind: "editorial", slug: "bruno-nunes", title: "Bruno Nunes deixa o Chega", excerpt: expect.stringMatching(/^O deputado saiu do partido\. palavra .*…$/), readingMinutes: 2 });
+    const list = (await app.inject({ method: "GET", url: "/api/v2/podcast/episodes" })).json();
+    expect(list.items[0]).toMatchObject({ spotifyUrl: "https://open.spotify.com/episode/sp1", chapters: [{ start: 0 }, { start: 70 }], parties: [{ acronym: "CH" }, { acronym: "PS" }] });
+    expect(list.items[0].scriptHtml).toBeUndefined();
+
+    // The play bar's newest Spotify episode opens our page.
+    expect((await app.inject({ method: "GET", url: "/api/v2/podcast/latest" })).json()).toMatchObject({ slug, spotifyUrl: "https://open.spotify.com/episode/sp1" });
+    await db.insert(podcastEpisodes).values({ id: "sp2", title: "Só no Spotify", publishedAt: new Date("2026-12-20T07:30:00Z") });
+    expect((await app.inject({ method: "GET", url: "/api/v2/podcast/latest" })).json().slug).toBeNull();
   });
 });

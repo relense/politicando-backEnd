@@ -108,6 +108,7 @@ describe("podcast", () => {
       episodeNumber: null,
       imageUrl: "https://i.scdn.co/image/ab6765630000ba8a6eb383b7fa7b539fde8ab893",
       spotifyUrl: "https://open.spotify.com/episode/3SdtZYRNI9rFCjBRxnnkFJ",
+      slug: null,
       aiGenerated: true, syntheticVoice: true, humanReviewed: false,
     });
   });
