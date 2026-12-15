@@ -2,7 +2,18 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../../db/client.js";
-import { articles, deputies, governmentMembers, governmentPositions, governments, parties } from "../../db/schema.js";
+import {
+  articles,
+  deputies,
+  governmentMembers,
+  governmentMinistryTexts,
+  governmentPositions,
+  governmentPostRoles,
+  governmentPracticeItems,
+  governmentPracticeMembers,
+  governments,
+  parties,
+} from "../../db/schema.js";
 import { notFound } from "../../errors.js";
 import { mergeLinks } from "../../people/wikidata.js";
 import { articleColumns, articleSchema, visibleArticle } from "../articles/routes.js";
@@ -25,11 +36,16 @@ const memberSummarySchema = z.object({
   party: z.string().nullable().describe("Party slug: from their deputy record, or our curated list; null when unknown"),
   partySource: z.enum(["deputy", "curated"]).nullable().describe("deputy: parliament's record; curated: kept by hand from public record"),
   independent: z.boolean().describe("True when public record says they belong to no party. party null and independent false: we don't know"),
+  summary: z.string().nullable().describe("«O que faz»: one plain line on what the post does (written by AI from the organic decree-law); null when not written yet"),
 });
+const sourceSchema = z.object({ label: z.string(), url: z.string() });
 
 const ministrySchema = z.object({
   area: z.string().describe('Portal slug, e.g. "financas"; "primeiro-ministro" for the PM\'s office'),
   name: z.string(),
+  summary: z.string().nullable().describe("What the ministry deals with, in one plain sentence; null when not written yet"),
+  source: sourceSchema.nullable().describe("Where the summary comes from: the article of the Government's organic decree-law"),
+  aiGenerated: z.boolean().describe("summary (and the members' summary) were written by an AI model from the source: label it"),
   minister: memberSummarySchema.nullable().describe("The Prime Minister for the PM's office"),
   secretaries: z.array(memberSummarySchema),
 });
@@ -47,12 +63,19 @@ const memberColumns = {
   party: parties.slug,
   area: governmentPositions.area,
   areaName: governmentPositions.areaName,
+  postUrl: governmentPositions.url,
 };
 
 type Photos = Awaited<ReturnType<typeof cdnImages>>;
-type Row = { [K in keyof typeof memberColumns]: unknown } & { area: string; areaName: string };
-const summary = ({ area: _area, areaName: _areaName, ...member }: Row, photos: Photos) =>
-  ({ ...member, photoUrl: photos(member.photoUrl as string | null), ...memberParty(member.name as string, member.party as string | null) }) as z.infer<typeof memberSummarySchema>;
+type Row = { [K in keyof typeof memberColumns]: unknown } & { area: string; areaName: string; postUrl: string };
+type Roles = Map<string, string>;
+const summary = ({ area: _area, areaName: _areaName, postUrl, ...member }: Row, photos: Photos, roles: Roles) =>
+  ({
+    ...member,
+    photoUrl: photos(member.photoUrl as string | null),
+    ...memberParty(member.name as string, member.party as string | null),
+    summary: roles.get(postUrl) ?? null,
+  }) as z.infer<typeof memberSummarySchema>;
 
 export const governmentRoutes =
   (db: Db): FastifyPluginAsyncZod =>
@@ -105,20 +128,38 @@ export const governmentRoutes =
         const [government] = await db.select().from(governments).orderBy(sql`${governments.startDate} desc nulls last`, desc(governments.updatedAt)).limit(1);
         if (!government) throw notFound("Government");
         const current = (await positionsOf(government.code, true)) as Row[];
-        const photos = await cdnImages(db);
+        const [photos, roleRows, texts] = await Promise.all([
+          cdnImages(db),
+          db.select({ postUrl: governmentPostRoles.postUrl, summary: governmentPostRoles.summary }).from(governmentPostRoles).where(eq(governmentPostRoles.government, government.code)),
+          db.select().from(governmentMinistryTexts).where(eq(governmentMinistryTexts.government, government.code)),
+        ]);
+        const roles: Roles = new Map(roleRows.map((r) => [r.postUrl, r.summary]));
+        const ministryTexts = new Map(texts.map((t) => [t.area, t]));
         const ministries = new Map<string, z.infer<typeof ministrySchema>>();
         for (const row of current) {
-          const ministry = ministries.get(row.area) ?? { area: row.area, name: row.areaName, minister: null, secretaries: [] };
-          ministries.set(row.area, ministry);
-          if (row.kind === "secretary_of_state") ministry.secretaries.push(summary(row, photos));
-          else ministry.minister = summary(row, photos);
+          let ministry = ministries.get(row.area);
+          if (!ministry) {
+            const text = ministryTexts.get(row.area);
+            ministry = {
+              area: row.area,
+              name: row.areaName,
+              summary: text?.summary ?? null,
+              source: text ? { label: text.sourceLabel, url: text.sourceUrl } : null,
+              aiGenerated: Boolean(text),
+              minister: null,
+              secretaries: [],
+            };
+            ministries.set(row.area, ministry);
+          }
+          if (row.kind === "secretary_of_state") ministry.secretaries.push(summary(row, photos, roles));
+          else ministry.minister = summary(row, photos, roles);
         }
         // People who left the Government: their latest post, once each. Someone who moved
         // between posts and is still in office isn't former.
         const inOffice = new Set(current.map((row) => row.id));
         const former = new Map<unknown, z.infer<typeof memberSummarySchema> & { areaName: string }>();
         for (const row of (await positionsOf(government.code, false)) as Row[]) {
-          if (!inOffice.has(row.id) && !former.has(row.id)) former.set(row.id, { ...summary(row, photos), areaName: row.areaName });
+          if (!inOffice.has(row.id) && !former.has(row.id)) former.set(row.id, { ...summary(row, photos, roles), areaName: row.areaName });
         }
         return {
           government: {
@@ -171,6 +212,28 @@ export const governmentRoutes =
                 }),
               ).describe("Latest first"),
               articles: z.array(articleSchema).describe("Latest news naming them"),
+              role: z
+                .object({
+                  title: z.string().describe("The post it describes"),
+                  oneLiner: z.string().describe("«Numa frase»"),
+                  duties: z.array(z.object({ title: z.string(), text: z.string() })).describe("«O que faz este cargo»: 2–4 cards"),
+                  titleNote: z.string().nullable().describe('«Porquê "Adjunto"?»: what a word in the title means; null when nothing to explain'),
+                  source: sourceSchema,
+                  aiGenerated: z.boolean().describe("Written by an AI model from the source: label it"),
+                })
+                .nullable()
+                .describe("What their post (the current one, else the last) does; null when not written yet (secretaries of state, for now)"),
+              inPractice: z
+                .array(
+                  z.object({
+                    date: z.string().describe("YYYY-MM-DD"),
+                    text: z.string().describe("One neutral sentence on what was done"),
+                    url: z.string().describe("The Government's own news or communiqué"),
+                    sourceLabel: z.string(),
+                    aiGenerated: z.boolean().describe("text written by an AI model from the source (else the source's headline)"),
+                  }),
+                )
+                .describe("«Na prática»: what they did, from portugal.gov.pt, latest first (up to 10)"),
             }),
             400: errorSchema,
             404: errorSchema,
@@ -222,6 +285,18 @@ export const governmentRoutes =
           )
           .orderBy(desc(articles.publishedAt), desc(articles.id))
           .limit(10);
+        const post = positions[0];
+        const [[role], practice] = await Promise.all([
+          post ? db.select().from(governmentPostRoles).where(eq(governmentPostRoles.postUrl, post.url)) : Promise.resolve([]),
+          db
+            .select({ publishedAt: governmentPracticeItems.publishedAt, text: governmentPracticeItems.text, url: governmentPracticeItems.url, automatic: governmentPracticeItems.automatic })
+            .from(governmentPracticeMembers)
+            .innerJoin(governmentPracticeItems, eq(governmentPracticeItems.guid, governmentPracticeMembers.guid))
+            .where(eq(governmentPracticeMembers.memberId, id))
+            .orderBy(desc(governmentPracticeItems.publishedAt))
+            .limit(10),
+        ]);
+        const lisbonDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Lisbon", year: "numeric", month: "2-digit", day: "2-digit" });
         const { deputyId, deputyName, party, wikidataLinks, ...profile } = member;
         return {
           ...profile,
@@ -232,6 +307,10 @@ export const governmentRoutes =
           deputy: deputyId !== null && deputyName !== null ? { id: deputyId, name: deputyName, party } : null,
           positions,
           articles: news.map((a) => ({ ...a, publishedAt: a.publishedAt.toISOString() })),
+          role: role
+            ? { title: role.title, oneLiner: role.oneLiner, duties: role.duties, titleNote: role.titleNote, source: { label: role.sourceLabel, url: role.sourceUrl }, aiGenerated: true }
+            : null,
+          inPractice: practice.map((p) => ({ date: lisbonDay.format(p.publishedAt), text: p.text, url: p.url, sourceLabel: "portugal.gov.pt", aiGenerated: p.automatic })),
         };
       },
     );
