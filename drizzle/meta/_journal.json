@@ -547,6 +547,20 @@
       "when": 1797346118222,
       "tag": "0077_government_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1797353987868,
+      "tag": "0078_government_delegations",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1797367149933,
+      "tag": "0079_job_runs",
+      "breakpoints": true
     }
   ]
 }

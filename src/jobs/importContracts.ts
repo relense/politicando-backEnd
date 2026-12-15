@@ -5,6 +5,8 @@ import { contractImports } from "../db/schema.js";
 import { contractFileRecords, fetchContractFiles, importContracts } from "../contracts/import.js";
 import { refreshPartyStats } from "../contracts/partyStats.js";
 import { recordImport, type ImportedFile } from "../sources/importLog.js";
+import { startRun } from "./runLog.js";
+import { WATCHED } from "./watched.js";
 
 /*
  * Imports public contracts from BASE's open data (one file per year, regenerated weekly).
@@ -33,6 +35,8 @@ const years = new Set(
 
 const config = loadDatabaseConfig();
 const { db, pool } = createDb(config.DATABASE_URL);
+// Whether this run changed anything, in the run log (src/jobs/runLog.ts).
+const run = await startRun(db, "contracts", WATCHED["contracts"]());
 
 const imported: number[] = [];
 try {
@@ -88,5 +92,6 @@ try {
   console.error(error);
   process.exitCode = 1;
 } finally {
+  await run.finish();
   await pool.end();
 }

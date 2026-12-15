@@ -14,12 +14,16 @@ import { openVoteRounds } from "../predictions/rounds.js";
 import { createRevalidator } from "../revalidate.js";
 import { recordImport, type ImportedFile } from "../sources/importLog.js";
 import type { Dataset } from "../parliament/openData.js";
+import { startRun } from "./runLog.js";
+import { WATCHED } from "./watched.js";
 
 /** How far back to look for news that new initiatives or deputies now match. */
 const RELINK_DAYS = 30;
 
 const config = loadParliamentConfig();
 const { db, pool } = createDb(config.DATABASE_URL);
+// Whether this run changed anything, in the run log (src/jobs/runLog.ts).
+const run = await startRun(db, "parliament-sync", WATCHED["parliament-sync"]());
 
 /** Each step on its own: one failing doesn't skip the others, but still fails the run (a source outage doesn't). */
 const step = async (name: string, run: () => Promise<unknown>) => {
@@ -66,5 +70,6 @@ try {
   // Photos show on the people, Government and podcast pages too.
   await step("revalidate", () => createRevalidator()(["parliament", "predictions", "news", ...(store ? (["government", "podcast"] as const) : [])]));
 } finally {
+  await run.finish();
   await pool.end();
 }

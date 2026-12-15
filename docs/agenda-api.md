@@ -118,7 +118,7 @@ says whose politicians are on.
 
 ### What the automatic sources give
 
-- **Parliament** (two weeks ahead, refreshed every 3 hours):
+- **Parliament** (two weeks ahead, refreshed twice a day):
   - Plenary sittings: titled by the first item of business. `attend.open` is true (the
     public galleries), and they're broadcast on Canal Parlamento.
   - Committees: open to the public, though some meetings are behind closed doors.

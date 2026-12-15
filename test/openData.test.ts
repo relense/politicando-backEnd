@@ -49,6 +49,17 @@ describe("open data client", () => {
     const html = createOpenDataClient({ legislature: "XVII", fetch: page, retryDelaysMs: [], log: () => {} });
     await expect(html.json("biographies")).rejects.toThrow("answered with a web page, not JSON");
     expect(isSourceOutage(await html.json("biographies").catch((e: unknown) => e))).toBe(true);
+    // A 403 on every try (the site's firewall refusing for a while) is an outage; a 404 is not.
+    const refusing = (status: number) => (async () => new Response("", { status })) as typeof fetch;
+    const refused = await createOpenDataClient({ legislature: "XVII", fetch: refusing(403), retryDelaysMs: [0], log: () => {} })
+      .json("biographies")
+      .catch((e: unknown) => e);
+    expect(isSourceOutage(refused)).toBe(true);
+    expect((refused as Error).message).toContain("HTTP 403");
+    const notFound = await createOpenDataClient({ legislature: "XVII", fetch: refusing(404), retryDelaysMs: [0], log: () => {} })
+      .json("biographies")
+      .catch((e: unknown) => e);
+    expect(isSourceOutage(notFound)).toBe(false);
     // Our own bug (a parse error on real JSON) is not an outage.
     expect(isSourceOutage(new SyntaxError("Unexpected token"))).toBe(false);
   });

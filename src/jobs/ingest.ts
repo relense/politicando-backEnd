@@ -13,6 +13,8 @@ import { assignStories } from "../stories/assign.js";
 import { judgeFromEnv } from "../stories/merge.js";
 import { scanLeadershipNews } from "../parties/watch/news.js";
 import { leadershipReaderFromEnv } from "../parties/watch/reader.js";
+import { startRun } from "./runLog.js";
+import { WATCHED } from "./watched.js";
 
 const config = loadIngestConfig();
 const { db, pool } = createDb(config.DATABASE_URL);
@@ -22,6 +24,8 @@ const revalidate = createRevalidator();
 const RUN_EVERY_MINUTES = 15;
 // The previous run started one interval ago (plus a minute of slack): from then on, everything new is worth announcing.
 const changedSince = new Date(Date.now() - (RUN_EVERY_MINUTES + 1) * 60 * 1000);
+// Whether this run changed anything, in the run log (src/jobs/runLog.ts).
+const run = await startRun(db, "ingest", WATCHED["ingest"]());
 
 try {
   const stats = await ingest({
@@ -95,5 +99,6 @@ try {
   console.error("Ingest failed:", error);
   process.exitCode = 1;
 } finally {
+  await run.finish();
   await pool.end();
 }

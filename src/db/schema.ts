@@ -660,6 +660,25 @@ export const governmentPostRoles = pgTable("government_post_roles", {
 });
 
 /**
+ * Despachos delegating powers in secretaries of state (Diário da República, 2.ª série), read once
+ * from their PDF (src/government/delegations.ts). What each secretary of state does is written from these.
+ */
+export const governmentDelegations = pgTable("government_delegations", {
+  /** The act's PDF on files.diariodarepublica.pt. */
+  pdfUrl: text("pdf_url").primaryKey(),
+  government: text().notNull(),
+  /** "Despacho n.º 8869-D/2025" */
+  label: text().notNull(),
+  /** Its page on diariodarepublica.pt, when known. */
+  pageUrl: text("page_url"),
+  publishedOn: date("published_on"),
+  /** Its «Sumário». */
+  summary: text().notNull(),
+  body: text().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
  * «Na prática»: the Government's own news and communiqués (portugal.gov.pt), each tied to the
  * members it's about, as the portal tags them (src/government/practice.ts). Every one has its link.
  */
@@ -2244,3 +2263,23 @@ export const partyLeadershipChecks = pgTable("party_leadership_checks", {
   /** The last result sent to the admin inbox, so the same difference isn't raised every month. */
   raisedDetail: text("raised_detail"),
 });
+
+/**
+ * One row per scheduled job run (src/jobs/runLog.ts): when it ran, whether it failed, and whether
+ * the data it keeps changed (`changedTables`). Kept to see how often each source really updates,
+ * so the cron schedules in render.yaml can follow it (`npm run jobs:report`).
+ */
+export const jobRuns = pgTable(
+  "job_runs",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    job: text().notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }).notNull(),
+    failed: boolean().notNull(),
+    changed: boolean().notNull(),
+    /** The tables whose content differs after the run, with their row counts before and after. */
+    changedTables: jsonb("changed_tables").$type<{ table: string; rowsBefore: number; rowsAfter: number }[]>().notNull(),
+  },
+  (table) => [index("job_runs_job_idx").on(table.job, table.startedAt.desc())],
+);
