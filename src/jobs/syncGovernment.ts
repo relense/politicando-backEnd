@@ -10,6 +10,8 @@ import { createRevalidator } from "../revalidate.js";
 import { notingPages, recordImport } from "../sources/importLog.js";
 import { PORTAL_SITEMAP } from "../government/portal.js";
 import { BIOGRAPHY_URL } from "../presidency/presidents.js";
+import { practiceWriterFromEnv, syncGovernmentPractice } from "../government/practice.js";
+import { roleWriterFromEnv, syncGovernmentRoles } from "../government/roles.js";
 
 /** How far back to look for news that new members of the Government now match. */
 const RELINK_DAYS = 30;
@@ -32,6 +34,17 @@ const steps: [string, () => Promise<{ warnings: string[] }>][] = [
       return stats;
     },
   ],
+  // What each ministry and minister does, from the organic decree-law (written by a model: needs ANTHROPIC_API_KEY).
+  [
+    "Government roles",
+    async () => {
+      const writer = roleWriterFromEnv();
+      if (!writer) return { skipped: "ANTHROPIC_API_KEY not set", warnings: [] };
+      return syncGovernmentRoles(db, { client, writer });
+    },
+  ],
+  // «Na prática»: the Government's news and communiqués, by member (the text needs ANTHROPIC_API_KEY; without it, the headline).
+  ["Government in practice", async () => syncGovernmentPractice(db, { client, writer: practiceWriterFromEnv() })],
   [
     "President",
     async () => {
