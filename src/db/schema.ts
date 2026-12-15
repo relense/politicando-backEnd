@@ -615,6 +615,89 @@ export const governmentPositions = pgTable(
   ],
 );
 
+/**
+ * What each ministry is for, in one plain sentence, written by a model from the Government's
+ * organic decree-law (src/government/roles.ts). Rewritten only when the article (or the prompt) changes.
+ */
+export const governmentMinistryTexts = pgTable(
+  "government_ministry_texts",
+  {
+    government: text().notNull(),
+    area: text().notNull(),
+    summary: text().notNull(),
+    sourceLabel: text("source_label").notNull(),
+    sourceUrl: text("source_url").notNull(),
+    /** Hash of what it was written from: the same input isn't sent to the model again. */
+    inputHash: text("input_hash").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.government, table.area] })],
+);
+
+/**
+ * What a post in the Government does ("O que faz este cargo"), by the post's page on the portal,
+ * so a new holder of the same post keeps it. Written by a model from the organic decree-law.
+ */
+export const governmentPostRoles = pgTable("government_post_roles", {
+  /** governmentPositions.url: the post's page on portugal.gov.pt. */
+  postUrl: text("post_url").primaryKey(),
+  government: text().notNull(),
+  area: text().notNull(),
+  /** The title it was written for ("Ministro Adjunto e da Reforma do Estado"). */
+  title: text().notNull(),
+  /** One line, for the ministry's list («O que faz»). */
+  summary: text().notNull(),
+  /** «Numa frase». */
+  oneLiner: text("one_liner").notNull(),
+  /** «O que faz este cargo»: 2–4 cards. */
+  duties: jsonb().$type<{ title: string; text: string }[]>().notNull(),
+  /** Why the title has "Adjunto", "de Estado"…; null when it has nothing to explain. */
+  titleNote: text("title_note"),
+  sourceLabel: text("source_label").notNull(),
+  sourceUrl: text("source_url").notNull(),
+  inputHash: text("input_hash").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * «Na prática»: the Government's own news and communiqués (portugal.gov.pt), each tied to the
+ * members it's about, as the portal tags them (src/government/practice.ts). Every one has its link.
+ */
+export const governmentPracticeItems = pgTable(
+  "government_practice_items",
+  {
+    /** The RSS item's guid. */
+    guid: text().primaryKey(),
+    government: text().notNull(),
+    url: text().notNull(),
+    publishedAt: timestamp("published_at", { withTimezone: true }).notNull(),
+    /** The portal's headline, as published. */
+    title: text().notNull(),
+    /** One neutral sentence on what was done; the headline when no model wrote one. */
+    text: text().notNull(),
+    /** True when `text` was written by a model. */
+    automatic: boolean().notNull().default(false),
+    kind: text().$type<"news" | "communique">().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("government_practice_published_idx").on(table.publishedAt.desc())],
+);
+
+export const governmentPracticeMembers = pgTable(
+  "government_practice_members",
+  {
+    guid: text()
+      .notNull()
+      .references(() => governmentPracticeItems.guid, { onDelete: "cascade" }),
+    memberId: text("member_id")
+      .notNull()
+      .references(() => governmentMembers.id, { onDelete: "cascade" }),
+    /** official: the portal names them; area: it names only the ministry, whose minister they were that day. */
+    via: text().$type<"official" | "area">().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.guid, table.memberId] }), index("government_practice_members_member_idx").on(table.memberId)],
+);
+
 /** The government itself, one row per portal code. */
 export const governments = pgTable("governments", {
   code: text().primaryKey(),

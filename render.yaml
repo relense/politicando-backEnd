@@ -190,6 +190,10 @@ services:
     envVars:
       - key: DATABASE_URL
         fromDatabase: { name: politicando-db, property: connectionString }
+      # What each ministry and minister does (from the organic decree-law) and «Na prática» sentences,
+      # written by Claude (src/government/roles.ts, practice.ts). Without it: no role texts, headlines only.
+      - key: ANTHROPIC_API_KEY
+        sync: false
       # Tells the website to refresh its cached pages after a change (src/revalidate.ts, docs/revalidate.md).
       # e.g. https://www.politicando.pt/api/revalidate, and the same secret as the frontend's REVALIDATE_SECRET
       # (`openssl rand -hex 32`). Leave both empty to turn the pings off.
