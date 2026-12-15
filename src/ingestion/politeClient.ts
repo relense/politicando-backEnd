@@ -13,6 +13,14 @@ const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 const DEFAULT_HOST_DELAY_MS = 2_000;
 const MAX_REDIRECTS = 5;
 const MAX_HOST_DELAY_MS = 30_000;
+/**
+ * Hosts we read more than a few pages from, asked more slowly than the default. parlamento.pt's
+ * firewall turned our server away for hours in December 2026, after mornings of one request every
+ * 2 s: an official source we can't do without, so we keep well under anything that looks like a
+ * crawl.
+ */
+const SLOW_HOSTS_DELAY_MS: Record<string, number> = { "www.parlamento.pt": 5_000, "app.parlamento.pt": 5_000 };
+const hostDelay = (host: string, delayMs: number) => Math.max(delayMs, SLOW_HOSTS_DELAY_MS[host] ?? 0);
 
 /** Several Portuguese outlets still serve ISO-8859-1, declared in the header or the document. */
 export const decodeBody = (bytes: Uint8Array, contentType: string | null) => {
@@ -39,6 +47,8 @@ export type FetchResult<Ok = { status: "ok"; body: string }> =
 interface Robots {
   isAllowed(url: string, userAgent: string): boolean | undefined;
   delayMs: number;
+  /** robots.txt itself was refused (401/403): we stay out, but it says nothing about what the site allows. */
+  refusedWith?: number;
 }
 
 export interface PoliteClientOptions {
@@ -139,7 +149,7 @@ export const createPoliteClient = ({
     if (cached) return cached;
     const robotsUrl = `${origin}/robots.txt`;
     const denyAll: Robots = { isAllowed: () => false, delayMs: defaultDelayMs };
-    const loaded = inHostQueue(host, () => defaultDelayMs, async (): Promise<Robots | "unavailable"> => {
+    const loaded = inHostQueue(host, () => hostDelay(host, defaultDelayMs), async (): Promise<Robots | "unavailable"> => {
       try {
         // Redirects followed by hand, each hop checked like any other address.
         let at = robotsUrl;
@@ -154,13 +164,13 @@ export const createPoliteClient = ({
         const body = decodeBody(fetched.bytes, fetched.contentType);
         // 401/403: refused, so stay out. A server error (a site down for maintenance answers 503
         // everywhere): we can't tell what's allowed, so stay out too, but as an outage, tried again later.
-        if (status === 401 || status === 403) return denyAll;
+        if (status === 401 || status === 403) return { ...denyAll, refusedWith: status };
         if (status >= 500) return "unavailable";
         const parsed = robotsParser(robotsUrl, status === 200 ? body : "");
         const crawlDelayMs = (parsed.getCrawlDelay(USER_AGENT) ?? 0) * 1000;
         return {
           isAllowed: (url, agent) => parsed.isAllowed(url, agent),
-          delayMs: Math.min(Math.max(defaultDelayMs, crawlDelayMs), MAX_HOST_DELAY_MS),
+          delayMs: Math.min(Math.max(hostDelay(host, defaultDelayMs), crawlDelayMs), MAX_HOST_DELAY_MS),
         };
       } catch {
         return "unavailable";
@@ -192,7 +202,8 @@ export const createPoliteClient = ({
     const robots = await loadRobots(origin, host);
     if (robots === "unavailable") return { status: "unavailable", reason: "robots.txt unreachable" };
     if (robots.isAllowed(url, USER_AGENT) === false) {
-      return { status: "blocked", reason: "robots.txt" };
+      // A refused robots.txt (a firewall turning our server away) isn't the site's rules saying no.
+      return { status: "blocked", reason: robots.refusedWith ? `robots.txt answered HTTP ${robots.refusedWith}` : "robots.txt" };
     }
     const result = await inHostQueue(host, () => robots.delayMs, async (): Promise<FetchResult<Raw> | { status: "redirect"; to: string }> => {
       try {
