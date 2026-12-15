@@ -29,7 +29,7 @@ Content-Type: application/json
 | --- | --- | --- |
 | `news` | articles, stories, `/today`, tags, party and people news | the news scan (every 15 minutes: `:05`, `:20`, `:35`, `:50`), and the parliament and government syncs (they relink news) |
 | `podcast` | `/podcast`, `/podcast/latest` | the news scan, only when a new or edited episode came in |
-| `agenda` | `/agenda` | the agenda sync (every 3 hours) |
+| `agenda` | `/agenda` | the agenda sync (twice a day) |
 | `predictions` | "Passa ou chumba?" open rounds and results | the agenda and parliament syncs |
 | `parliament` | initiatives, votes, deputies, parties' parliament data | the parliament sync |
 | `government` | government, President, people's links | the government sync |

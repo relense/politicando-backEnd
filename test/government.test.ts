@@ -7,7 +7,8 @@ import { matchNames } from "../src/matching/matchParties.js";
 import { linkStoredArticles } from "../src/parliament/linkNews.js";
 import { syncParliament } from "../src/parliament/sync.js";
 import { isSourceOutage } from "../src/ingestion/retry.js";
-import { createTestDb, insertArticle, resetDb } from "./helpers.js";
+import { createTestDb, insertArticle, resetDb, watchedFingerprints } from "./helpers.js";
+import { WATCHED } from "../src/jobs/watched.js";
 import { loaderFor } from "./parliamentFixtures.js";
 
 const NO_DATE = "0001-01-01T00:00:00Z";
@@ -215,7 +216,10 @@ describe("syncGovernment", () => {
   it("stores members and posts, and is safe to re-run", async () => {
     const stats = await syncGovernment(db, sourceFor(portal()));
     expect(stats).toMatchObject({ government: "gc25", pages: 12, members: 13, positions: 13, inOffice: 12, deputiesMatched: 0, warnings: [] });
+    const before = await watchedFingerprints(db, WATCHED["government-sync"]());
     expect((await syncGovernment(db, sourceFor(portal()))).positions).toBe(13);
+    // The same pages again: the run log sees no change.
+    expect(await watchedFingerprints(db, WATCHED["government-sync"]())).toEqual(before);
   });
 
   it("refuses a portal with too few ministers in office", async () => {

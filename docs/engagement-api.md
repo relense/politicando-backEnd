@@ -85,7 +85,7 @@ Readers guess whether an initiative passes its vote in parliament, **only while 
 the air**, and defend their pick in the vote's megathread. It's a position to argue, not just a
 click.
 
-- **Opens:** exactly **7 days** before its plenary session. Votes on the agenda up to two weeks out are already known as `upcoming` (agenda checked every 3 hours). Before opening it can't be predicted. Most days there are only a few open votes, and sometimes none.
+- **Opens:** exactly **7 days** before its plenary session. Votes on the agenda up to two weeks out are already known as `upcoming` (agenda checked twice a day). Before opening it can't be predicted. Most days there are only a few open votes, and sometimes none.
 - **Closes:** when that plenary session starts (`closesAt`). Show a countdown ("Vota-se quinta: faltam 2 dias").
 - **Postponed:** if the vote doesn't happen that day and the initiative comes back on a later agenda, it reopens (pinned again) and earlier picks still count.
 - **Settled:** the morning after the vote, by the 07:00 UTC parliament sync. The reader gets a `prediction_result` notification.

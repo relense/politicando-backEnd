@@ -10,6 +10,8 @@ import { createOpenDataClient } from "../parliament/openData.js";
 import { loadParliamentConfig } from "../config.js";
 import { createDb } from "../db/client.js";
 import { createRevalidator } from "../revalidate.js";
+import { startRun } from "./runLog.js";
+import { WATCHED } from "./watched.js";
 
 /*
  * The State Budget's amendment proposals and how each party voted (docs/budget-api.md).
@@ -29,6 +31,8 @@ const config = loadParliamentConfig();
 const args = process.argv.slice(2);
 const legislature = args.find((a) => a.startsWith("--legislature="))?.slice("--legislature=".length);
 const { db, pool } = createDb(config.DATABASE_URL);
+// Whether this run changed anything, in the run log (src/jobs/runLog.ts).
+const run = await startRun(db, "budget", WATCHED["budget"]());
 
 try {
   // Each Budget's own votes (generalidade, final global): the current ones every run, earlier ones
@@ -121,5 +125,6 @@ try {
   console.error("Budget sync failed:", error);
   process.exitCode = 1;
 } finally {
+  await run.finish();
   await pool.end();
 }

@@ -8,8 +8,8 @@ export const createTestDb = () => createDb(testDatabaseUrl(), { max: 10 });
 
 export const resetDb = async (db: Db) => {
   await db.execute(
-    sql`truncate leadership_article_checks, leadership_claims, party_leadership_checks, user_identities, source_imports, budget_vote_notices, budget_schedule, budget_schedule_documents, budget_statements, budget_news, budget_summary_attempts, budget_summaries, budget_bills, budget_votes, budget_proposals, budget_sources, media, mirrored_images, initiative_summaries, initiative_summary_attempts, podcast_feed_episodes, article_views, editorial_votes, comment_likes, story_votes, article_votes, editorial_views, corrections, feedback_messages, story_merge_checks, story_article_checks, story_apart, story_merges, forum_votes, forum_post_votes, forum_status_changes, agenda_events, past_initiatives, comments, article_parties, article_deputies, article_initiatives, articles, seen_source_uris,
-      initiative_parties, initiative_deputies, initiatives, article_government_members, government_practice_members, government_practice_items, government_post_roles, government_ministry_texts, government_positions,
+    sql`truncate job_runs, leadership_article_checks, leadership_claims, party_leadership_checks, user_identities, source_imports, budget_vote_notices, budget_schedule, budget_schedule_documents, budget_statements, budget_news, budget_summary_attempts, budget_summaries, budget_bills, budget_votes, budget_proposals, budget_sources, media, mirrored_images, initiative_summaries, initiative_summary_attempts, podcast_feed_episodes, article_views, editorial_votes, comment_likes, story_votes, article_votes, editorial_views, corrections, feedback_messages, story_merge_checks, story_article_checks, story_apart, story_merges, forum_votes, forum_post_votes, forum_status_changes, agenda_events, past_initiatives, comments, article_parties, article_deputies, article_initiatives, articles, seen_source_uris,
+      initiative_parties, initiative_deputies, initiatives, article_government_members, government_practice_members, government_practice_items, government_post_roles, government_delegations, government_ministry_texts, government_positions,
       government_members, governments, article_presidents, presidents, budget_after_vote, budget_implementations, local_elected, local_elected_sources, election_results, election_turnout,
       election_lists, elections, contract_parties, contract_party_stats, contracts, contract_imports, places, deputies, audit_log,
       admin_sessions, admins, case_people, case_events, case_sources, cases, interests, reports, forum_posts,
@@ -51,4 +51,10 @@ export const insertArticle = async (
     });
   }
   return article;
+};
+
+/** The run log's fingerprints (src/jobs/runLog.ts) of a job's tables, to check a re-run changes nothing. */
+export const watchedFingerprints = async (db: Db, watched: import("../src/jobs/runLog.js").Watched[]) => {
+  const { fingerprint } = await import("../src/jobs/runLog.js");
+  return Promise.all(watched.map((w) => fingerprint(db, w)));
 };

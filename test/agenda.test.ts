@@ -10,7 +10,8 @@ import { htmlToText } from "../src/agenda/text.js";
 import { fromLisbon, lisbonDay, toLisbonIso } from "../src/agenda/time.js";
 import { buildApp } from "../src/app.js";
 import { admins, agendaEvents, places } from "../src/db/schema.js";
-import { createTestDb, resetDb } from "./helpers.js";
+import { createTestDb, resetDb, watchedFingerprints } from "./helpers.js";
+import { WATCHED } from "../src/jobs/watched.js";
 import { loaderFor } from "./parliamentFixtures.js";
 
 describe("Lisbon time", () => {
@@ -210,6 +211,10 @@ describe("syncing a source", () => {
       fetch: fetchImpl,
       now: new Date("2030-11-16T09:00:00Z"),
     });
+    // The same agendas again: the run log sees no change.
+    const before = await watchedFingerprints(db, WATCHED.agenda());
+    await syncAgenda(db, { parliament: loaderFor({ agenda: [arItem({ EventStartDate: "18/11/2030" })] }), fetch: fetchImpl, now: new Date("2030-11-16T09:00:00Z") });
+    expect(await watchedFingerprints(db, WATCHED.agenda())).toEqual(before);
     expect(results).toEqual({
       parliament: { source: "parliament", upserted: 1, removed: 0 },
       president: { source: "president", upserted: 1, removed: 0 },

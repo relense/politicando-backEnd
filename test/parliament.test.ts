@@ -8,7 +8,8 @@ import { SEATS } from "../src/parliament/seatMap.js";
 import { rowOfSeat, seatsFrontToBack } from "../src/parliament/seating.js";
 import { recountPartySeats } from "../src/parliament/reseat.js";
 import { syncParliament } from "../src/parliament/sync.js";
-import { createTestDb, insertArticle, resetDb } from "./helpers.js";
+import { createTestDb, insertArticle, resetDb, watchedFingerprints } from "./helpers.js";
+import { WATCHED } from "../src/jobs/watched.js";
 import { chamber, event, initiative, initiativesFile, loaderFor, vote } from "./parliamentFixtures.js";
 
 const { db, pool } = createTestDb();
@@ -32,6 +33,10 @@ describe("syncParliament", () => {
   it("stores deputies and initiatives without warnings when the map fits", async () => {
     const stats = await syncParliament(db, loaderFor());
     expect(stats).toMatchObject({ deputies: 231, activeDeputies: 230, initiatives: 5, seatsAssigned: 0, warnings: [] });
+    // The same files again: the run log sees no change.
+    const before = await watchedFingerprints(db, WATCHED["parliament-sync"]());
+    await syncParliament(db, loaderFor());
+    expect(await watchedFingerprints(db, WATCHED["parliament-sync"]())).toEqual(before);
   });
 
   it("is safe to re-run and marks deputies who disappear as not sitting", async () => {
