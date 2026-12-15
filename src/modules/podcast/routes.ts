@@ -53,7 +53,7 @@ const pageEpisodeSchema = z.object({
   imageUrl: z.string().nullable().describe("The episode's own cover, else the show's (cdn.politicando.pt)"),
   audioUrl: z.string().describe("The mp3 on our CDN, for an <audio> player (byte ranges supported)"),
   audioBytes: z.number(),
-  parties: z.array(z.object({ slug: z.string(), acronym: z.string() })).describe("Parties it covers, in Studio's order; [] when none"),
+  parties: z.array(z.object({ slug: z.string(), acronym: z.string(), name: z.string() })).describe("Parties it covers, in Studio's order; [] when none"),
   topics: z.array(z.object({ slug: z.string(), label: z.string() })).describe("Topics, with the same slugs as on initiatives; [] when none"),
   chapters: z.array(z.object({ start: z.number(), title: z.string() })).describe("In order, start in seconds, the first at 0; [] when none"),
   spotifyUrl: z.string().nullable().describe("The same episode on Spotify; null until Spotify has it (usually within the hour)"),
@@ -105,13 +105,14 @@ export const podcastRoutes =
       }
       return ids;
     };
-    const partyAcronyms = async () => new Map((await db.select({ slug: parties.slug, acronym: parties.acronym }).from(parties)).map((p) => [p.slug, p.acronym]));
+    const partyAcronyms = async () =>
+      new Map((await db.select({ slug: parties.slug, acronym: parties.acronym, name: parties.name }).from(parties)).map((p) => [p.slug, p]));
     const presentPages = async (rows: FeedRow[]) => {
       const [spotify, acronyms] = await Promise.all([spotifyIds(rows), partyAcronyms()]);
       return Promise.all(
         rows.map(async (e) => ({
           ...(await presentPage(e)),
-          parties: e.parties.filter((slug) => acronyms.has(slug)).map((slug) => ({ slug, acronym: acronyms.get(slug)! })),
+          parties: e.parties.filter((slug) => acronyms.has(slug)).map((slug) => ({ slug, acronym: acronyms.get(slug)!.acronym, name: acronyms.get(slug)!.name })),
           topics: e.topics.filter((slug) => topicLabels.has(slug)).map((slug) => ({ slug, label: topicLabels.get(slug)! })),
           chapters: e.chapters,
           spotifyUrl: spotify.has(e.guid) ? episodeUrl(spotify.get(e.guid)!) : null,

@@ -220,7 +220,7 @@ describe("podcast feed", () => {
     const slug = "2026-12-14-bruno-nunes-sai-do-chega";
     const detail = async () => (await app.inject({ method: "GET", url: `/api/v2/podcast/episodes/${slug}` })).json();
     expect(await detail()).toMatchObject({
-      parties: [{ slug: "chega", acronym: "CH" }, { slug: "ps", acronym: "PS" }],
+      parties: [{ slug: "chega", acronym: "CH", name: "CHEGA" }, { slug: "ps", acronym: "PS", name: "Partido Socialista" }],
       topics: [{ slug: "educacao", label: "Educação" }],
       chapters: [{ start: 0, title: "Abertura" }, { start: 70, title: "Reações à reforma da Educação" }],
       scriptHtml: "<p>Bom dia.</p>",

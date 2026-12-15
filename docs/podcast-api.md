@@ -129,7 +129,7 @@ they're out. Public, `Cache-Control: public, max-age=60`; publishing revalidates
       "imageUrl": "https://cdn.politicando.pt/podcast/cover-….jpg",  // its own cover, else the show's
       "audioUrl": "https://cdn.politicando.pt/podcast/episodes/….mp3", // for <audio>; seeking works
       "audioBytes": 4012345,
-      "parties": [{ "slug": "chega", "acronym": "CH" }],        // [] when none
+      "parties": [{ "slug": "chega", "acronym": "CH", "name": "CHEGA" }],  // name as on GET /parties; [] when none
       "topics": [{ "slug": "educacao", "label": "Educação" }],  // same slugs as on initiatives; [] when none
       "chapters": [{ "start": 0, "title": "Abertura" }, { "start": 70, "title": "Reações à reforma da Educação" }],  // seconds; [] when none
       "spotifyUrl": "https://open.spotify.com/episode/…",       // null until Spotify has it (usually within the hour)
