@@ -74,6 +74,7 @@ describe("podcast feed", () => {
     ]);
     expect(channel["itunes:image"]["@href"]).toBe(`https://cdn.test/${await coverKey()}`);
     expect(channel["atom:link"]["@href"]).toBe("https://api.politicando.pt/podcast.xml");
+    expect(channel["podcast:guid"]).toBe("79342f0f-c701-5369-bcd0-4773e620dfca");
 
     const items = channel.item;
     expect(items.map((i: { title: string }) => i.title)).toEqual(["Hoje", "Bruno Nunes sai do Chega"]);

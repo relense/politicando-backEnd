@@ -166,3 +166,5 @@ RSS 2.0 with Apple's (`itunes:`) and Podcasting 2.0's (`podcast:`) tags, for pod
 for the website: the site keeps reading `GET /api/v2/podcast`. Episodes come from Studio
 (`docs/publish-api.md`, "The podcast feed"); the show's details match the anchor.fm feed
 (`src/podcast/feed.ts`). The mp3s are on the CDN, which answers byte ranges, as Apple requires.
+The show's `<podcast:guid>` is `79342f0f-c701-5369-bcd0-4773e620dfca`: fixed forever, never
+regenerate it.
