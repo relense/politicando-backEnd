@@ -2,10 +2,10 @@ import { type SQL, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 
 /*
- * Each party's contract totals, by side (as the public body that awarded them, or as a supplier):
- * by procedure, by year, by CPV division, and in consortium. Recomputed for everyone after each
- * weekly import (refreshPartyStats) and read by GET /contracts/parties/:nif. The same query
- * answers for one NIF when its row isn't there yet (partyStatsFor).
+ * Each party's contract page, by side (as the public body that awarded them, or as a supplier):
+ * totals by procedure, by year, by CPV division and in consortium, its name, its top counterparts
+ * and its newest contracts. Recomputed for everyone after each weekly import (refreshPartyStats)
+ * and only read by GET /contracts/parties/:nif: nothing is added up on a request.
  */
 
 export interface PartyStats {
@@ -20,6 +20,10 @@ export interface PartyStats {
   byCpv: { division: string | null; count: number; total: number }[];
   consortiumCount: number;
   consortiumTotal: number;
+  name: string | null;
+  country: string | null;
+  counterparts: { key: string; label: string; count: number; total: number; country: string | null }[];
+  latestIds: string[];
 }
 
 /** Euros rounded to cents, as the other contract totals. */
@@ -27,11 +31,9 @@ const euros = (column: SQL) => sql`round(coalesce(sum(${column}), 0)::numeric, 2
 const DIRECT = sql`('direct_award', 'direct_award_simplified')`;
 
 // Everyone's at once: contracts with several suppliers found in one pass (a subquery per row
-// read contract_parties 1.4 million times). One party's: its few contracts, one lookup each.
-const statsQuery = (onlyNif?: string) => sql`
-  with ${
-    onlyNif === undefined
-      ? sql`consortia as materialized (
+// read contract_parties 1.4 million times).
+const statsQuery = sql`
+  with consortia as materialized (
     select contract_id from contract_parties where role = 'supplier' group by contract_id having count(*) > 1
   ),
   pc as materialized (
@@ -42,16 +44,7 @@ const statsQuery = (onlyNif?: string) => sql`
     from contract_parties p join contracts c on c.id = p.contract_id
     left join consortia k on k.contract_id = c.id
     where p.nif <> ''
-  ),`
-      : sql`pc as materialized (
-    select p.nif, p.role, c.price, c.procedure_kind,
-      extract(year from coalesce(c.signed_at, c.published_at))::int as year,
-      left(c.cpv, 2) as division,
-      (select count(*) from contract_parties s where s.contract_id = c.id and s.role = 'supplier') > 1 as consortium
-    from contract_parties p join contracts c on c.id = p.contract_id
-    where p.nif = ${onlyNif}
-  ),`
-  }
+  ),
   totals as (
     select nif, role, count(*)::int as count, ${euros(sql`price`)} as total,
       (count(*) filter (where procedure_kind in ${DIRECT}))::int as direct_awards,
@@ -92,6 +85,7 @@ type Row = {
   nif: string; role: "entity" | "supplier"; count: number; total: number; direct_awards: number; direct_award_total: number;
   by_procedure: PartyStats["byProcedure"]; by_year: PartyStats["byYear"]; by_cpv: PartyStats["byCpv"];
   consortium_count: number; consortium_total: number;
+  name: string | null; country: string | null; counterparts: PartyStats["counterparts"]; latest_ids: string[];
 };
 
 const fromRow = (r: Row): PartyStats => ({
@@ -106,9 +100,13 @@ const fromRow = (r: Row): PartyStats => ({
   byCpv: r.by_cpv,
   consortiumCount: r.consortium_count,
   consortiumTotal: r.consortium_total,
+  name: r.name,
+  country: r.country,
+  counterparts: r.counterparts,
+  latestIds: r.latest_ids,
 });
 
-/** Recomputes everyone's totals in one transaction: readers see the old ones until it commits. */
+/** Recomputes everyone's pages in one transaction: readers see the old ones until it commits. */
 export const refreshPartyStats = async (db: Db) => {
   let rows = 0;
   await db.transaction(async (tx) => {
@@ -118,19 +116,67 @@ export const refreshPartyStats = async (db: Db) => {
     const inserted = await tx.execute(sql`
       insert into contract_party_stats (nif, role, count, total, direct_awards, direct_award_total, by_procedure, by_year, by_cpv,
         consortium_count, consortium_total)
-      ${statsQuery()}`);
+      ${statsQuery}`);
     rows = inserted.rowCount ?? 0;
+
+    // The name it most often appears under, and its most common country, whichever side.
+    await tx.execute(sql`
+      update contract_party_stats s set name = n.name, country = n.country
+      from (
+        select distinct on (x.nif) x.nif, x.name, k.country
+        from (select nif, name, count(*) as uses from contract_parties where nif <> '' group by nif, name) x
+        join (select nif, mode() within group (order by country) as country from contract_parties where nif <> '' group by nif) k using (nif)
+        order by x.nif, x.uses desc, x.name
+      ) n
+      where s.nif = n.nif`);
+
+    // The ten on the other side it has the most euros with.
+    await tx.execute(sql`
+      update contract_party_stats s set counterparts = x.list
+      from (
+        select nif, role, jsonb_agg(jsonb_build_object('key', key, 'label', label, 'count', count, 'total', total, 'country', country)
+          order by rank) as list
+        from (
+          select *, row_number() over (partition by nif, role order by total desc, key) as rank
+          from (
+            select p.nif, p.role, o.nif as key, max(o.name) as label, count(*)::int as count, ${euros(sql`c.price`)} as total,
+              mode() within group (order by o.country) as country
+            from contract_parties p
+            join contracts c on c.id = p.contract_id
+            join contract_parties o on o.contract_id = p.contract_id and o.role <> p.role and o.nif <> ''
+            where p.nif <> ''
+            group by p.nif, p.role, o.nif
+          ) pairs
+        ) ranked
+        where rank <= 10
+        group by nif, role
+      ) x
+      where s.nif = x.nif and s.role = x.role`);
+
+    // Its ten newest contracts, either side.
+    await tx.execute(sql`
+      update contract_party_stats s set latest_ids = l.ids
+      from (
+        select nif, array_agg(id order by rank) as ids
+        from (
+          select nif, id, row_number() over (partition by nif order by published_at desc, id desc) as rank
+          from (select distinct p.nif, c.id, c.published_at from contract_parties p join contracts c on c.id = p.contract_id where p.nif <> '') x
+        ) ranked
+        where rank <= 10
+        group by nif
+      ) l
+      where s.nif = l.nif`);
   });
   return rows;
 };
 
-/** One party's totals: precomputed, or computed now when it has no row yet (before the first refresh). */
+/** One party's page, as last computed: no rows when it has no contracts or nothing was computed yet. */
 export const partyStatsFor = async (db: Db, nif: string): Promise<PartyStats[]> => {
   const stored = await db.execute<Row>(sql`
-    select nif, role, count, total, direct_awards, direct_award_total, by_procedure, by_year, by_cpv, consortium_count, consortium_total
+    select nif, role, count, total, direct_awards, direct_award_total, by_procedure, by_year, by_cpv, consortium_count, consortium_total,
+      name, country, counterparts, latest_ids
     from contract_party_stats where nif = ${nif}`);
-  if (stored.rows.length > 0) return stored.rows.map(fromRow);
-  return (await db.execute<Row>(statsQuery(nif))).rows.map(fromRow);
+  return stored.rows.map(fromRow);
 };
 
 /**

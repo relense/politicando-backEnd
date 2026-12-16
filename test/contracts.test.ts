@@ -4,8 +4,8 @@ import { parseContract, parseResources, placeMatcher, procedureKind, type Stored
 import { importContracts } from "../src/contracts/import.js";
 import { refreshPartyStats } from "../src/contracts/partyStats.js";
 import { refreshContractAnswers } from "../src/contracts/answers.js";
-import { eq } from "drizzle-orm";
-import { contractImports, contracts, places } from "../src/db/schema.js";
+import { eq, sql } from "drizzle-orm";
+import { contractAnswers, contractImports, contracts, places } from "../src/db/schema.js";
 import { createTestDb, resetDb } from "./helpers.js";
 
 /** A record shaped like the BASE files on dados.gov.pt. */
@@ -169,6 +169,12 @@ afterAll(async () => {
   await pool.end();
 });
 
+/** What the import job does after an import: every total the API reads. */
+const refresh = async () => {
+  await refreshPartyStats(db);
+  await refreshContractAnswers(db);
+};
+
 const get = async (url: string) => {
   const response = await app.inject({ method: "GET", url: `/api/v2${url}` });
   return { status: response.statusCode, body: response.json() };
@@ -205,6 +211,9 @@ describe("a municipality's page", () => {
     await seed();
     await db.insert(contractImports).values({ year: 2026, sourceModified: "2026-11-15", contracts: 3 });
     const contractsOf = async (key: string) => (await get(`/places/${key}`)).body.contracts;
+    // Not computed by the import job yet: the page shows without it.
+    expect(await contractsOf("LOCAL-060300")).toBeNull();
+    await refresh();
     expect(await contractsOf("LOCAL-060300")).toEqual({
       carriedOut: { count: 1, total: 906352.76 },
       council: { nif: "506415082", name: "Município de Coimbra", count: 2, total: 916352.76, directAwards: 2 },
@@ -213,10 +222,10 @@ describe("a municipality's page", () => {
     expect((await contractsOf("LOCAL-080600")).council).toMatchObject({ nif: "506804240", count: 1 });
     expect(await contractsOf("LOCAL-080000")).toEqual({ carriedOut: { count: 1, total: 2_000_000 }, council: null });
 
-    // New contracts show once the import that brought them is recorded.
+    // New contracts show once the import job has recomputed the totals.
     await importContracts(db, stream([record({ idcontrato: "103", precoContratual: 100 })]));
     expect((await contractsOf("LOCAL-060300")).carriedOut.count).toBe(1);
-    await db.update(contractImports).set({ importedAt: new Date(Date.now() + 1000) });
+    await refresh();
     expect(await contractsOf("LOCAL-060300")).toMatchObject({ carriedOut: { count: 2 }, council: { count: 3 } });
   });
 });
@@ -225,6 +234,7 @@ describe("contract routes", () => {
   beforeEach(async () => {
     await seed();
     await db.insert(contractImports).values({ year: 2026, sourceModified: "2026-11-15", contracts: 3 });
+    await refresh();
   });
 
   it("lists newest first and pages with a cursor", async () => {
@@ -317,6 +327,7 @@ describe("contract routes", () => {
       source: "https://dados.gov.pt/pt/datasets/66d72d488ca4b7cb2de28712/",
     });
     await db.insert(contractImports).values({ year: 2025, sourceModified: "2026-11-15", contracts: 1 });
+    await refresh();
     expect((await get("/contracts/stats?by=year")).body).toMatchObject({
       items: [{ key: "2025", count: 1 }, { key: "2026", count: 2 }],
       years: [2025, 2026],
@@ -324,34 +335,49 @@ describe("contract routes", () => {
     expect(years.body.updatedAt).not.toBeNull();
     const entities = await get("/contracts/stats?by=entity");
     expect(entities.body.items.map((i: { label: string }) => i.label)).toEqual(["Município de Lagoa (Algarve)", "Município de Coimbra"]);
-    const municipalities = await get("/contracts/stats?by=municipality&procedure=direct_award");
-    expect(municipalities.body.items).toEqual([{ key: "LOCAL-060300", label: "Coimbra", count: 1, total: 906352.76 }]);
+    const municipalities = await get("/contracts/stats?by=municipality");
+    expect(municipalities.body.items).toEqual([
+      { key: "LOCAL-080600", label: "Lagoa", count: 1, total: 2_000_000 },
+      { key: "LOCAL-060300", label: "Coimbra", count: 1, total: 906352.76 },
+    ]);
     const procedures = await get("/contracts/stats?by=procedure");
     expect(procedures.body.items[0]).toMatchObject({ key: "public_tender", label: "Concurso público" });
   });
 
-  it("answers the contracts page from the totals stored after an import", async () => {
+  it("only reads the totals the import job stored, never computes them", async () => {
     const before = {
       entities: (await get("/contracts/stats?by=entity&limit=8")).body,
       place: (await get("/contracts/stats?by=supplier&place=LOCAL-060300")).body,
       procedures: (await get("/contracts/procedures?place=LOCAL-060300")).body,
+      party: (await get("/contracts/parties/506804240")).body,
     };
-    expect(await refreshContractAnswers(db)).toBeGreaterThan(20);
+    expect(before.place.items).toMatchObject([{ key: "501426230", count: 1 }]);
 
-    // A contract changes without an import: the stored answers stand, as computed.
+    // A contract changes: the answers stand, as stored, until the job runs again.
     await db.update(contracts).set({ price: 1 }).where(eq(contracts.id, "101"));
     const entities = (await get("/contracts/stats?by=entity&limit=8")).body;
     expect(entities).toEqual(before.entities);
     expect((await get("/contracts/stats?by=supplier&place=LOCAL-060300")).body).toEqual(before.place);
     expect((await get("/contracts/procedures?place=LOCAL-060300")).body).toEqual(before.procedures);
+    expect((await get("/contracts/parties/506804240")).body).toEqual(before.party);
     // Fewer than stored: the first ones.
     expect((await get("/contracts/stats?by=entity&limit=1")).body.items).toEqual(entities.items.slice(0, 1));
-    // Other filters are computed on the request, with the data as it is now.
-    expect((await get("/contracts/stats?by=entity&procedure=public_tender")).body.items).toMatchObject([{ key: "506804240", total: 1 }]);
-
-    // The next refresh brings the change in.
-    await refreshContractAnswers(db);
+    await refresh();
     expect((await get("/contracts/stats?by=entity&limit=8")).body.items.find((i: { key: string }) => i.key === "506804240").total).toBe(1);
+    expect((await get("/contracts/parties/506804240")).body.asEntity.total).toBe(1);
+
+    // What isn't stored isn't computed: other filters, a place's ranking by count, an unknown place.
+    expect((await get("/contracts/stats?by=entity&procedure=public_tender")).status).toBe(400);
+    expect((await get("/contracts/procedures?q=escola")).status).toBe(400);
+    expect((await get("/contracts/stats?by=entity&order=count&place=LOCAL-060300")).body.error.code).toBe("not_available");
+    expect((await get("/contracts/stats?by=year&place=LOCAL-999900")).status).toBe(404);
+
+    // Before the job first ran: 503, try again shortly.
+    await db.delete(contractAnswers);
+    await db.execute(sql`update contract_party_stats set name = null`);
+    await db.update(contractImports).set({ importedAt: new Date() });
+    expect((await get("/contracts/stats?by=entity")).body.error.code).toBe("not_ready");
+    expect((await get("/contracts/parties/506804240")).body.error.code).toBe("not_ready");
   });
 
   it("summarises one party on both sides", async () => {
@@ -381,10 +407,8 @@ describe("contract routes", () => {
       byCpv: [{ division: "55", count: 3, total: 2_916_352.76 }],
       consortium: { count: 0, total: 0 },
     };
-    // Before the first refresh it's computed on the spot; after it, read from contract_party_stats.
     expect((await get("/contracts/parties/501426230")).body).toMatchObject({ person: false, asSupplier: supplierSide });
     expect(await refreshPartyStats(db)).toBe(3); // Coimbra and Lagoa as entities, ICA as supplier
-    expect((await get("/contracts/parties/501426230")).body.asSupplier).toMatchObject(supplierSide);
 
     // Two suppliers and no CPV: each supplier counts it in full.
     await importContracts(db, stream([record({
@@ -396,8 +420,7 @@ describe("contract routes", () => {
     })]));
     // Precomputed: unchanged until the next refresh.
     expect((await get("/contracts/parties/501426230")).body.asSupplier.count).toBe(3);
-    await refreshPartyStats(db);
-    await db.update(contractImports).set({ importedAt: new Date() });
+    await refresh();
     const ica = (await get("/contracts/parties/501426230")).body.asSupplier;
     expect(ica).toMatchObject({ count: 4, consortium: { count: 1, total: 500 } });
     expect(ica.byCpv).toEqual([{ division: "55", count: 3, total: 2_916_352.76 }, { division: null, count: 1, total: 500 }]);
@@ -416,7 +439,7 @@ describe("contract routes", () => {
         { nifEntContrato: "123456789", descEntContrato: "Foreign GmbH", codPaisEntContrato: "DEU" },
       ],
     })]));
-    await db.update(contractImports).set({ importedAt: new Date() });
+    await refresh();
     const everywhere = [
       await get("/contracts"),
       await get("/contracts/103"),
@@ -444,7 +467,6 @@ describe("contract routes", () => {
     // Their own page answers as if there were none, and so does filtering by their NIF.
     expect((await get("/contracts/parties/212345678")).status).toBe(404);
     expect((await get("/contracts?supplier=212345678")).body.items).toEqual([]);
-    expect((await get("/contracts/stats?by=entity&supplier=212345678")).body.totals).toEqual({ count: 0, total: 0 });
     expect((await get("/contracts?supplier=123456789")).body.items.map((c: { id: string }) => c.id)).toEqual(["103"]);
     expect((await get("/contracts/parties/123456789")).body).toMatchObject({ name: "Foreign GmbH", person: false });
   });

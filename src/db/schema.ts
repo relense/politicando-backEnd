@@ -52,11 +52,55 @@ export const articles = pgTable(
     kind: text().$type<"news" | "opinion" | "podcast" | "newsletter">().notNull().default("news"),
     /** The story it tells, with other outlets' versions (src/stories). Null until grouped. */
     storyId: integer("story_id").references((): AnyPgColumn => stories.id, { onDelete: "set null" }),
+    /** Its link's archived copies and health (link_archives), set by the archive job. Null until then. */
+    linkId: integer("link_id").references((): AnyPgColumn => linkArchives.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     index("articles_feed_idx").on(table.publishedAt.desc(), table.id.desc()),
     index("articles_story_idx").on(table.storyId),
+    // The archive job's queue: shown articles whose link isn't recorded yet, newest first.
+    index("articles_unlinked_idx").on(table.id.desc()).where(sql`link_id is null`),
+  ],
+);
+
+/**
+ * Every outside link the site shows (news items, our articles' sources and inline links), one row
+ * per normalised URL: its copies in the web archives and whether it still works. Kept by the
+ * archive job (src/archive/, docs/archive.md).
+ */
+export const linkArchives = pgTable(
+  "link_archives",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    /** Normalised: no tracking parameters (utm_*, fbclid…), no fragment (src/archive/normalize.ts). */
+    url: text().notNull().unique(),
+    /** When the site first showed it: the version we cited. */
+    firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull(),
+    arquivoPtUrl: text("arquivo_pt_url"),
+    arquivoPtAt: timestamp("arquivo_pt_at", { withTimezone: true }),
+    /** Arquivo.pt has no capture API: its copies are looked up, again later while there's none (null: gave up). */
+    arquivoPtNextAt: timestamp("arquivo_pt_next_at", { withTimezone: true }).defaultNow(),
+    arquivoPtAttempts: smallint("arquivo_pt_attempts").notNull().default(0),
+    waybackUrl: text("wayback_url"),
+    waybackAt: timestamp("wayback_at", { withTimezone: true }),
+    /** A Save Page Now capture waiting to finish, and when it was asked for. */
+    waybackJobId: text("wayback_job_id"),
+    waybackJobAt: timestamp("wayback_job_at", { withTimezone: true }),
+    /** When to try the Wayback Machine again (null: done, or gave up). */
+    waybackNextAt: timestamp("wayback_next_at", { withTimezone: true }).defaultNow(),
+    waybackAttempts: smallint("wayback_attempts").notNull().default(0),
+    status: text().$type<"ok" | "broken" | "redirected" | "unknown">().notNull().default("unknown"),
+    /** Where it redirects now, when redirected. */
+    finalUrl: text("final_url"),
+    lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
+    nextCheckAt: timestamp("next_check_at", { withTimezone: true }).notNull().defaultNow(),
+    lastError: text("last_error"),
+  },
+  (table) => [
+    index("link_archives_wayback_queue_idx").on(table.waybackNextAt, table.firstSeenAt.desc()).where(sql`wayback_next_at is not null`),
+    index("link_archives_arquivo_queue_idx").on(table.arquivoPtNextAt, table.firstSeenAt.desc()).where(sql`arquivo_pt_next_at is not null`),
+    index("link_archives_check_idx").on(table.nextCheckAt),
   ],
 );
 
@@ -1092,8 +1136,9 @@ export const contractParties = pgTable(
 );
 
 /**
- * Each party's contract totals, one row per NIF and side, recomputed after every weekly import
- * (src/contracts/partyStats.ts): a big public body has tens of thousands of contracts.
+ * Each party's contract page, one row per NIF and side, recomputed after every weekly import
+ * (src/contracts/partyStats.ts): a big public body has tens of thousands of contracts, so the API
+ * only reads this.
  */
 export const contractPartyStats = pgTable(
   "contract_party_stats",
@@ -1113,6 +1158,16 @@ export const contractPartyStats = pgTable(
     /** Contracts with more than one supplier. */
     consortiumCount: integer("consortium_count").notNull(),
     consortiumTotal: doublePrecision("consortium_total").notNull(),
+    /** The name it most often appears under, and its most common country (either side). */
+    name: text(),
+    country: text(),
+    /** The ten parties on the other side it has the most euros with: [{ key, label, count, total, country }]. */
+    counterparts: jsonb()
+      .$type<{ key: string; label: string; count: number; total: number; country: string | null }[]>()
+      .notNull()
+      .default([]),
+    /** Its ten newest contracts, either side, newest first. */
+    latestIds: text("latest_ids").array().notNull().default(sql`'{}'::text[]`),
   },
   (table) => [primaryKey({ columns: [table.nif, table.role] })],
 );

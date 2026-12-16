@@ -4,7 +4,7 @@ import { z } from "zod";
 import { CONTRACTS_DATASET_URL, PROCEDURES, type ProcedureKind, baseContractUrl } from "../../contracts/base.js";
 import { proceduresKey, statsKey, storedAnswer } from "../../contracts/answers.js";
 import { partyStatsFor, type PartyStats } from "../../contracts/partyStats.js";
-import { computeProcedureTotals, computeStats, computeTotals, conditionsOf, groupOut, isPerson, procedureLabel, type Group, type Totals } from "../../contracts/stats.js";
+import { type computeProcedureTotals, conditionsOf, groupOut, isPerson, procedureLabel, type Group, type Totals } from "../../contracts/stats.js";
 import type { Db } from "../../db/client.js";
 import { ApiError, notFound } from "../../errors.js";
 import { errorSchema } from "../shared.js";
@@ -110,28 +110,23 @@ const sideSchema = z.object({
 });
 
 const statsBy = z.enum(["year", "month", "procedure", "entity", "supplier", "municipality", "district"]);
-const proceduresQuery = filtersSchema.omit({ procedure: true });
-const statsQuery = filtersSchema.extend({
+// Totals are computed by the import job and only read here (src/contracts/answers.ts): for the
+// whole country, or one municipality or district. Any other parameter answers 400.
+const proceduresQuery = z.strictObject({ place: filtersSchema.shape.place });
+const statsQuery = z.strictObject({
   by: statsBy,
   order: z.enum(["total", "count"]).default("total").describe("For entity, supplier and places: biggest first by this"),
   limit: z.coerce.number().int().min(1).max(100).default(20).describe("For entity, supplier and places"),
+  place: filtersSchema.shape.place,
 });
 
-/** What the contracts page asks for with no filters: kept ready, so nobody waits for it. */
-const WARM = {
-  procedures: [{}],
-  stats: [{ by: "year" }, { by: "entity", limit: "8" }, { by: "supplier", limit: "8" }, { by: "municipality", limit: "8" }],
-};
-
 export interface ContractRoutesOptions {
-  /** Compute the contracts page's default totals at start and after every import (the server; not tests). */
-  warm?: boolean;
   /** How often to look for a new import, in ms (default every request: tests change data often). */
   recheckMs?: number;
 }
 
 export const contractRoutes =
-  (db: Db, { warm = false, recheckMs = 0 }: ContractRoutesOptions = {}): FastifyPluginAsyncZod =>
+  (db: Db, { recheckMs = 0 }: ContractRoutesOptions = {}): FastifyPluginAsyncZod =>
   async (app) => {
     // Totals and charts scan every contract, and the data only changes when the weekly import
     // runs: keep the answers until contract_imports says there's new data, or the job stores new
@@ -150,8 +145,7 @@ export const contractRoutes =
     const pageCached = <T>(name: string, query: Record<string, unknown>, compute: () => Promise<T>) =>
       pageCache.get(cacheKey(name, query), compute) as Promise<T>;
 
-    // The heavy reads (totals, charts, similar contracts, a party's page) scan thousands to millions
-    // of rows: only a few run at once, and past a short queue the answer is 503 busy, so a crawl
+    // The one heavy read left (similar contracts: sort=closest) can scan many rows: only a few run at once, and past a short queue the answer is 503 busy, so a crawl
     // can't take every database connection. Cached answers don't wait.
     const HEAVY_AT_ONCE = 3;
     const HEAVY_QUEUE = 30;
@@ -170,30 +164,6 @@ export const contractRoutes =
         else running--;
       }
     };
-
-    if (warm) {
-      const fill = async () => {
-        try {
-          // One after another: they're the heaviest queries there are.
-          for (const q of WARM.procedures) await procedureTotals(proceduresQuery.parse(q));
-          for (const q of WARM.stats) await stats(statsQuery.parse(q));
-        } catch (error) {
-          app.log.warn({ err: error }, "Couldn't precompute the contracts totals");
-        }
-      };
-      // After a deploy, and whenever the weekly import lands (checked every 10 minutes).
-      app.addHook("onReady", async () => void fill());
-      const timer = setInterval(() => {
-        cache.refresh(true).then(
-          async (changed) => {
-            if (changed) await fill();
-          },
-          () => {},
-        );
-      }, 10 * 60_000);
-      timer.unref();
-      app.addHook("onClose", async () => clearInterval(timer));
-    }
 
     const partiesOf = async (ids: string[]) => {
       const map = new Map<string, { entities: z.infer<typeof partySchema>[]; suppliers: z.infer<typeof partySchema>[] }>();
@@ -346,21 +316,24 @@ export const contractRoutes =
       async (request) => stats(request.query),
     );
 
-    // The contracts page's own questions (no filter, or only a place) were answered by the import
-    // job and stored (src/contracts/answers.ts); anything else is computed here.
+    /** A stored answer; 404 for a place we don't have, 503 before the import job first stored them. */
+    async function stored<T>(key: string, place: string | undefined) {
+      const answer = await storedAnswer<T>(db, key);
+      if (answer) return answer;
+      if (place && (await db.execute(sql`select 1 from places where key = ${place}`)).rows.length === 0) throw notFound("Place");
+      throw new ApiError(503, "not_ready", "These totals are being prepared; try again shortly");
+    }
+
     async function procedureTotals(query: z.infer<typeof proceduresQuery>) {
-      return cached("procedures", query, async () =>
-        (await storedAnswer<Awaited<ReturnType<typeof computeProcedureTotals>>>(db, proceduresKey(query))) ??
-        heavy(() => computeProcedureTotals(db, query)),
-      );
+      return cached("procedures", query, () => stored<Awaited<ReturnType<typeof computeProcedureTotals>>>(proceduresKey(query)!, query.place));
     }
 
     async function stats(query: z.infer<typeof statsQuery>) {
+      const key = statsKey(query);
+      if (!key) throw new ApiError(400, "not_available", "Only these are kept per place: by=year, and by=entity or supplier ordered by total");
       const answer = await cached("stats", query, async () => {
-        const stored = await storedAnswer<{ items: Group[]; totals: Totals }>(db, statsKey(query));
-        if (stored) return { ...stored, items: stored.items.slice(0, query.limit) };
-        // The totals are the same for every grouping of the same filters: computed once for all of them.
-        return heavy(() => computeStats(db, query, (filters) => cached("totals", filters, () => computeTotals(db, filters))));
+        const kept = await stored<{ items: Group[]; totals: Totals }>(key, query.place);
+        return { ...kept, items: kept.items.slice(0, query.limit) };
       });
       // When and which years: one small row, kept like the rest until the next import.
       const imports = await cached("imports", {}, async () =>
@@ -400,33 +373,24 @@ export const contractRoutes =
         },
       },
       async (request) => {
-        // A big public body has tens of thousands of contracts: cached like the totals.
-        const party = await pageCached("party", { nif: request.params.nif }, () => heavy(() => partyOf(request.params.nif)));
+        // Stored by the import job: a few small reads, kept until the next import.
+        const party = await pageCached("party", { nif: request.params.nif }, () => partyOf(request.params.nif));
         if (!party) throw notFound("Contract party");
         return party;
       },
     );
 
+    /** A party's page, from what the import job stored (contract_party_stats): only read here. */
     async function partyOf(nif: string) {
-      const names = await db.execute<{ name: string; country: string | null }>(sql`
-        select name, (select mode() within group (order by country) from contract_parties where nif = ${nif}) as country
-        from contract_parties where nif = ${nif} group by name order by count(*) desc limit 1`);
-      const found = names.rows[0];
-      // A private individual has no page: their contracts show in the lists, under their name only.
-      if (!found || isPerson(nif, found.country)) return null;
-      const { name } = found;
       const stats = await partyStatsFor(db, nif);
+      const named = stats.find((x) => x.name !== null);
+      if (stats.length === 0) return null;
+      // Rows from before its page was stored (the job adds the name, counterparts and newest contracts).
+      if (!named) throw new ApiError(503, "not_ready", "This page is being prepared; try again shortly");
+      // A private individual has no page: their contracts show in the lists, under their name only.
+      if (isPerson(nif, named.country)) return null;
 
-      const side = async (role: "entity" | "supplier") => {
-        const other = role === "entity" ? "supplier" : "entity";
-        const counterparts = await db.execute<z.infer<typeof groupSchema> & { country: string | null }>(sql`
-          select o.nif as key, max(o.name) as label, count(*)::int as count, round(coalesce(sum(c.price), 0)::numeric, 2)::float8 as total,
-            mode() within group (order by o.country) as country
-          from contract_parties p
-          join contracts c on c.id = p.contract_id
-          join contract_parties o on o.contract_id = p.contract_id and o.role = ${other} and o.nif <> ''
-          where p.nif = ${nif} and p.role = ${role}
-          group by o.nif order by total desc, key limit 10`);
+      const side = (role: "entity" | "supplier") => {
         const s: PartyStats | undefined = stats.find((x) => x.role === role);
         return {
           count: s?.count ?? 0,
@@ -437,18 +401,17 @@ export const contractRoutes =
           byYear: s?.byYear ?? [],
           byCpv: s?.byCpv ?? [],
           consortium: { count: s?.consortiumCount ?? 0, total: s?.consortiumTotal ?? 0 },
-          counterparts: counterparts.rows.map(groupOut),
+          counterparts: (s?.counterparts ?? []).map(groupOut),
         };
       };
 
-      // One after another: one connection per page, not three.
-      const asEntity = await side("entity");
-      const asSupplier = await side("supplier");
-      const latest = await db.execute<Row>(sql`
-        select ${summaryColumns} from contracts c
-        where c.id in (select contract_id from contract_parties where nif = ${nif})
-        order by c.published_at desc nulls last, c.id desc nulls last limit 10`);
-      return { nif, name, person: false, asEntity, asSupplier, latest: await summaries(latest.rows) };
+      const ids = named.latestIds;
+      const latest = ids.length
+        ? await db.execute<Row>(sql`
+            select ${summaryColumns} from contracts c where c.id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
+            order by c.published_at desc nulls last, c.id desc nulls last`)
+        : { rows: [] as Row[] };
+      return { nif, name: named.name!, person: false, asEntity: side("entity"), asSupplier: side("supplier"), latest: await summaries(latest.rows) };
     }
 
     app.get(

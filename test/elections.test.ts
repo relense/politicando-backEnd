@@ -297,7 +297,7 @@ describe("importElection on the newest platform", () => {
     const town = await get("/places/LOCAL-010100");
     expect(town.body).toMatchObject({
       key: "LOCAL-010100", name: "ÁGUEDA", level: "municipality", parent: { key: "LOCAL-010000", name: "Aveiro" }, mayor,
-      contracts: { carriedOut: { count: 0, total: 0 }, council: null },
+      contracts: null, // until the contracts import job stores its totals
     });
     expect(town.body.elections[0]).toMatchObject({ election: "autarquicas-2025", winner: { list: "PPD/PSD.CDS-PP", label: "Viva Águeda" } });
     expect(town.body.deputies.circle).toMatchObject({ key: "LOCAL-010000", name: "Aveiro" });

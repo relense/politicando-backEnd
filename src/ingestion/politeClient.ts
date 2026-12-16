@@ -88,7 +88,7 @@ export const createPoliteClient = ({
    * One request. Redirects aren't followed here: get() and the robots.txt loader follow them
    * themselves, so each hop is checked (robots.txt, its own host's queue, a public address).
    */
-  const request = async (url: string) => {
+  const request = async (url: string, { body = true } = {}) => {
     const response = await fetchImpl(url, {
       headers: { "user-agent": USER_AGENT, accept: "text/html,application/xml,*/*" },
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -98,6 +98,11 @@ export const createPoliteClient = ({
     if (location !== null) {
       await response.body?.cancel();
       return { status: response.status, bytes: new Uint8Array(0), contentType: null, location: new URL(location, url).toString() };
+    }
+    if (!body) {
+      // A link check: only the answer's status matters.
+      await response.body?.cancel();
+      return { status: response.status, bytes: new Uint8Array(0), contentType: response.headers.get("content-type"), location: null };
     }
     if (Number(response.headers.get("content-length") ?? 0) > MAX_RESPONSE_BYTES) {
       await response.body?.cancel();
@@ -183,8 +188,9 @@ export const createPoliteClient = ({
     return loaded;
   };
 
-  type Raw = { status: "ok"; bytes: Uint8Array; contentType: string | null };
-  const fetchRaw = async (url: string, hops = 0): Promise<FetchResult<Raw>> => {
+  /** `url`: where it ended up, after any redirects. */
+  type Raw = { status: "ok"; bytes: Uint8Array; contentType: string | null; url: string };
+  const fetchRaw = async (url: string, hops = 0, { body = true } = {}): Promise<FetchResult<Raw>> => {
     let parsed: URL;
     try {
       parsed = new URL(url);
@@ -207,9 +213,9 @@ export const createPoliteClient = ({
     }
     const result = await inHostQueue(host, () => robots.delayMs, async (): Promise<FetchResult<Raw> | { status: "redirect"; to: string }> => {
       try {
-        const { status, bytes, contentType, location } = await request(url);
+        const { status, bytes, contentType, location } = await request(url, { body });
         if (location !== null) return { status: "redirect", to: location };
-        if (status >= 200 && status < 300) return { status: "ok", bytes, contentType };
+        if (status >= 200 && status < 300) return { status: "ok", bytes, contentType, url };
         if (status === 429 || status >= 500) {
           return { status: "unavailable", reason: `HTTP ${status}` };
         }
@@ -221,7 +227,7 @@ export const createPoliteClient = ({
     if (result.status !== "redirect") return result;
     if (hops >= MAX_REDIRECTS) return { status: "unavailable", reason: "too many redirects" };
     // Each hop is a request of its own: its host's robots.txt, queue and delay.
-    return fetchRaw(result.to, hops + 1);
+    return fetchRaw(result.to, hops + 1, { body });
   };
 
   return {
@@ -231,7 +237,15 @@ export const createPoliteClient = ({
       return result.status === "ok" ? { status: "ok", body: decodeBody(result.bytes, result.contentType) } : result;
     },
     /** A file as bytes (a PDF), with the same checks. */
-    getBytes: (url: string) => fetchRaw(url),
+    getBytes: async (url: string): Promise<FetchResult<{ status: "ok"; bytes: Uint8Array; contentType: string | null }>> => {
+      const result = await fetchRaw(url);
+      return result.status === "ok" ? { status: "ok", bytes: result.bytes, contentType: result.contentType } : result;
+    },
+    /** Whether a page still answers, and where it ends up: the same checks, without reading the page. */
+    check: async (url: string): Promise<FetchResult<{ status: "ok"; url: string }>> => {
+      const result = await fetchRaw(url, 0, { body: false });
+      return result.status === "ok" ? { status: "ok", url: result.url } : result;
+    },
   };
 };
 

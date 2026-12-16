@@ -568,6 +568,20 @@
       "when": 1797413412118,
       "tag": "0080_contract_answers",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1797415474211,
+      "tag": "0081_contract_party_pages",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797416750493,
+      "tag": "0082_link_archives",
+      "breakpoints": true
     }
   ]
 }
