@@ -92,8 +92,9 @@ The feed as stories. Returns `{ items, nextCursor, total }`, paged like `/articl
 - `excerpt`: the excerpt of the version whose headline is the `title`.
 - `tags`: see [Tags and "Em debate"](#tags-and-em-debate).
 - `sourceCount`: "N jornais contaram isto". `sources`: one per outlet, first to publish
-  first, each with **its own headline** and **its own photo** (`imageUrl`, null when that
-  article has none). Use them for the stack of logos, and for "how each one headlined it" when
+  first, each with **its own headline**, **its own photo** (`imageUrl`, null when that
+  article has none) and **its web archive copies** (`archive`, as on news items: see
+  docs/archive.md; null until there's a copy or a check). Use them for the stack of logos, and for "how each one headlined it" when
   opened. The same on `/stories/:id` and `/today`.
 - `parties`, `deputies`, `government`, `president`, `initiatives`: named across the
   versions, most often first. `people`: everyone with a page named across the versions, most

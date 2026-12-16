@@ -5,7 +5,7 @@ import { type Archives, type Lookup, createArchives, dateOf, timestampOf } from 
 import { healthOf, nextCheckAt } from "../src/archive/health.js";
 import { linksInMarkdown, normalizeUrl } from "../src/archive/links.js";
 import { DEFAULT_LIMITS, archiveProgress, runArchive } from "../src/archive/run.js";
-import { articles, editorialPosts, linkArchives } from "../src/db/schema.js";
+import { articles, editorialPosts, linkArchives, stories } from "../src/db/schema.js";
 import type { FetchResult } from "../src/ingestion/politeClient.js";
 import { createTestDb, insertArticle, resetDb } from "./helpers.js";
 
@@ -178,6 +178,11 @@ describe("the archive job", () => {
       status: "ok", arquivoPt: null, wayback: "https://web.archive.org/web/x/https://www.publico.pt/a",
       archivedAt: "2026-12-16T10:00:00Z", checkedAt: expect.any(String),
     });
+    // A story's sources carry it too (the feed's cards link to them).
+    const [story] = await db.insert(stories).values({}).returning({ id: stories.id });
+    await db.update(articles).set({ storyId: story!.id }).where(eq(articles.id, a.id));
+    const card = (await app.inject({ method: "GET", url: `/api/v2/stories/${story!.id}` })).json();
+    expect(card.sources[0]).toMatchObject({ articleId: a.id, archive: { status: "ok", wayback: "https://web.archive.org/web/x/https://www.publico.pt/a" } });
     const post = (await app.inject({ method: "GET", url: "/api/v2/editorial/orcamento" })).json();
     expect(Object.keys(post.links).sort()).toEqual(["https://expresso.pt/o", "https://www.portugal.gov.pt/pt/gc25/comunicacao/x?fbclid=1"]);
     expect(post.links["https://expresso.pt/o"]).toMatchObject({ wayback: "https://web.archive.org/web/x/https://expresso.pt/o" });
