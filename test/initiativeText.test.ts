@@ -76,7 +76,16 @@ describe("fillInitiativeTexts", () => {
     // The next day nothing is due; a week later, only the page without a text.
     asked.length = 0;
     expect(await fillInitiativeTexts(db, client, { now: new Date("2026-12-15T08:00:00Z") })).toEqual({ due: 0, checked: 0, found: 0 });
+    await db.update(initiatives).set({ submittedAt: "2026-12-01" }).where(eq(initiatives.id, 2));
     await fillInitiativeTexts(db, client, { now: new Date("2026-12-22T08:00:00Z") });
+    expect(asked).toEqual([initiativePageUrl(2)]);
+
+    // An older initiative without a text is read again monthly, not weekly.
+    await db.update(initiatives).set({ submittedAt: "2025-01-01" }).where(eq(initiatives.id, 2));
+    asked.length = 0;
+    await fillInitiativeTexts(db, client, { now: new Date("2026-12-29T08:00:00Z") });
+    expect(asked).toEqual([]);
+    await fillInitiativeTexts(db, client, { now: new Date("2027-01-22T08:00:00Z") });
     expect(asked).toEqual([initiativePageUrl(2)]);
 
     const { items } = (await app.inject({ method: "GET", url: "/api/v2/initiatives" })).json();
@@ -90,5 +99,12 @@ describe("fillInitiativeTexts", () => {
 
     const refused = { get: async (): Promise<FetchResult> => ({ status: "blocked", reason: "robots.txt" }) };
     await expect(fillInitiativeTexts(db, refused)).rejects.toThrow(/robots/);
+
+    // The firewall refusing our server (robots.txt or the pages answer 403): an outage, nothing marked checked.
+    for (const reason of ["robots.txt answered HTTP 403", "HTTP 403"]) {
+      const firewall = { get: async (): Promise<FetchResult> => ({ status: "blocked", reason }) };
+      await expect(fillInitiativeTexts(db, firewall)).rejects.toMatchObject({ name: "SourceUnavailableError" });
+    }
+    expect((await textOf(1)).checked).toBeNull();
   });
 });

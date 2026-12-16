@@ -42,8 +42,10 @@ try {
   const discussed = await budgetInDiscussion(db, config.PARLIAMENT_LEGISLATURE);
   // Our copy of the initiatives is daily (the 07:00 UTC parliament sync). While a Budget bill is still
   // in progress, its votes (the final overall one above all) are read straight from the open data
-  // every run, so they show within the hour they're published. Best effort: the daily sync catches up.
-  if (discussed !== null) {
+  // every third run (06, 09 … 21 UTC), so they show within three hours. Not hourly: that's the
+  // parliament's whole initiatives file, and its firewall turned us away after heavy days.
+  // Best effort: the daily sync catches up.
+  if (discussed !== null && new Date().getUTCHours() % 3 === 0) {
     try {
       const refreshed = await refreshBudgetBillsInProgress(db, createOpenDataClient({ legislature: config.PARLIAMENT_LEGISLATURE, retryDelaysMs: [] }), config.PARLIAMENT_LEGISLATURE);
       console.log(JSON.stringify({ budgetBillsFromOpenData: refreshed }));

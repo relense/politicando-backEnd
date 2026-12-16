@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { initiatives } from "../db/schema.js";
 import type { PoliteClient } from "../ingestion/politeClient.js";
@@ -14,10 +14,16 @@ import { SourceUnavailableError } from "../ingestion/retry.js";
 export const initiativePageUrl = (id: number) =>
   `https://www.parlamento.pt/ActividadeParlamentar/Paginas/DetalheIniciativa.aspx?BID=${id}`;
 
-/** A page that had no text is read again after this long: new initiatives get theirs a little later. */
+/**
+ * A page that had no text is read again after this long: weekly while the initiative is recent
+ * (its text usually comes within days), monthly after that. Few requests to parlamento.pt: its
+ * firewall turned our server away after mornings of reading hundreds of these pages.
+ */
 const RECHECK_DAYS = 7;
-/** Pages read per run, newest first. At the client's 2 s per request, about 17 minutes. */
-const DEFAULT_LIMIT = 500;
+const RECHECK_OLD_DAYS = 30;
+const RECENT_DAYS = 60;
+/** Pages read per run, newest first. At the client's 5 s per request on parlamento.pt, about 8 minutes. */
+const DEFAULT_LIMIT = 100;
 /** Failures in a row that mean the site is down rather than one page being broken. */
 const MAX_FAILURES_IN_A_ROW = 3;
 
@@ -57,11 +63,21 @@ export const fillInitiativeTexts = async (
   client: Pick<PoliteClient, "get">,
   { limit = DEFAULT_LIMIT, now = new Date() }: { limit?: number; now?: Date } = {},
 ) => {
-  const recheckBefore = new Date(now.getTime() - RECHECK_DAYS * 24 * 60 * 60 * 1000);
+  const daysAgo = (days: number) => new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+  const recentSince = daysAgo(RECENT_DAYS).toISOString().slice(0, 10);
   const due = await db
     .select({ id: initiatives.id })
     .from(initiatives)
-    .where(and(isNull(initiatives.textUrl), or(isNull(initiatives.textCheckedAt), lt(initiatives.textCheckedAt, recheckBefore))))
+    .where(
+      and(
+        isNull(initiatives.textUrl),
+        or(
+          isNull(initiatives.textCheckedAt),
+          and(gte(initiatives.submittedAt, recentSince), lt(initiatives.textCheckedAt, daysAgo(RECHECK_DAYS))),
+          lt(initiatives.textCheckedAt, daysAgo(RECHECK_OLD_DAYS)),
+        ),
+      ),
+    )
     .orderBy(sql`${initiatives.submittedAt} desc nulls last`, desc(initiatives.id))
     .limit(limit);
 
@@ -73,7 +89,10 @@ export const fillInitiativeTexts = async (
     if (page.status === "blocked" && page.reason === "robots.txt") {
       throw new Error("parlamento.pt's robots.txt now disallows initiative pages: stop reading them");
     }
-    if (page.status === "unavailable") {
+    // Refused (parlamento.pt's firewall at times turns our server away, robots.txt included): an
+    // outage like a 503, not a page read without a text, or every initiative would be marked checked.
+    const refused = page.status === "blocked" && /^(robots\.txt answered )?HTTP 40[13]$/.test(page.reason);
+    if (page.status === "unavailable" || refused) {
       failuresInARow += 1;
       if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
         throw new SourceUnavailableError(`parlamento.pt is unavailable: ${page.reason} (${checked} pages read, ${found} texts found)`);
