@@ -38,7 +38,7 @@ export const WATCHED = {
   ingest: (now = new Date()): Watched[] => {
     const recent = new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000);
     return [
-      { label: "articles", table: articles, where: gte(articles.publishedAt, recent), ignore: ["upvotes", "downvotes"] },
+      { label: "articles", table: articles, where: gte(articles.publishedAt, recent), ignore: ["upvotes", "downvotes", "link_id"] },
       { label: "stories", table: stories, where: gte(stories.lastAt, recent), ignore: ["importa"] },
       podcastFeedEpisodes,
     ];

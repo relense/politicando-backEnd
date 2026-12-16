@@ -53,6 +53,7 @@
     "parliament:sync": "tsx --env-file=.env src/jobs/syncParliament.ts",
     "budget:sync": "tsx --env-file=.env src/jobs/syncBudget.ts",
     "agenda:sync": "tsx --env-file=.env src/jobs/syncAgenda.ts",
+    "archive": "tsx --env-file=.env src/jobs/archiveLinks.ts",
     "jobs:report": "tsx --env-file=.env src/jobs/jobRunsReport.ts",
     "stories:assign": "tsx --env-file=.env src/jobs/assignStories.ts",
     "story:split": "tsx --env-file=.env src/jobs/splitStory.ts",

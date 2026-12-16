@@ -1,4 +1,5 @@
 import { limitKey } from "../../accounts/participant.js";
+import { archiveSchema, articleArchiveSql } from "../../archive/api.js";
 import { and, desc, eq, inArray, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from "fastify-type-provider-zod";
 import { lisbonDay } from "../../agenda/time.js";
@@ -104,6 +105,7 @@ export const articleSchema = z.object({
   title: z.string(),
   excerpt: z.string(),
   url: z.string(),
+  archive: archiveSchema.nullable(),
   source: z.string(),
   imageUrl: z.string().nullable(),
   publishedAt: z.string(),
@@ -211,6 +213,7 @@ export const articleColumns = {
   title: articles.title,
   excerpt: articles.excerpt,
   url: articles.url,
+  archive: articleArchiveSql,
   source: articles.source,
   imageUrl: articles.imageUrl,
   publishedAt: articles.publishedAt,
