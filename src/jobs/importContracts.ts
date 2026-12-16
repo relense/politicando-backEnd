@@ -80,7 +80,9 @@ try {
   }
 
   const empty = async (table: string) => (await db.execute(sql`select 1 from ${sql.identifier(table)} limit 1`)).rows.length === 0;
-  if (imported.length > 0 || (await empty("contract_party_stats")) || (await empty("contract_answers"))) {
+  // Also when nothing changed but the stored totals are missing or from before a new column (a deploy).
+  const incomplete = (await db.execute(sql`select 1 from contract_party_stats where name is null limit 1`)).rows.length > 0;
+  if (imported.length > 0 || incomplete || (await empty("contract_party_stats")) || (await empty("contract_answers"))) {
     const started = Date.now();
     const rows = await refreshPartyStats(db);
     const answers = await refreshContractAnswers(db, { log: console.log });

@@ -1092,8 +1092,9 @@ export const contractParties = pgTable(
 );
 
 /**
- * Each party's contract totals, one row per NIF and side, recomputed after every weekly import
- * (src/contracts/partyStats.ts): a big public body has tens of thousands of contracts.
+ * Each party's contract page, one row per NIF and side, recomputed after every weekly import
+ * (src/contracts/partyStats.ts): a big public body has tens of thousands of contracts, so the API
+ * only reads this.
  */
 export const contractPartyStats = pgTable(
   "contract_party_stats",
@@ -1113,6 +1114,16 @@ export const contractPartyStats = pgTable(
     /** Contracts with more than one supplier. */
     consortiumCount: integer("consortium_count").notNull(),
     consortiumTotal: doublePrecision("consortium_total").notNull(),
+    /** The name it most often appears under, and its most common country (either side). */
+    name: text(),
+    country: text(),
+    /** The ten parties on the other side it has the most euros with: [{ key, label, count, total, country }]. */
+    counterparts: jsonb()
+      .$type<{ key: string; label: string; count: number; total: number; country: string | null }[]>()
+      .notNull()
+      .default([]),
+    /** Its ten newest contracts, either side, newest first. */
+    latestIds: text("latest_ids").array().notNull().default(sql`'{}'::text[]`),
   },
   (table) => [primaryKey({ columns: [table.nif, table.role] })],
 );
