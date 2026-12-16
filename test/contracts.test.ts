@@ -3,6 +3,7 @@ import { buildApp } from "../src/app.js";
 import { parseContract, parseResources, placeMatcher, procedureKind, type StoredPlace } from "../src/contracts/base.js";
 import { importContracts } from "../src/contracts/import.js";
 import { refreshPartyStats } from "../src/contracts/partyStats.js";
+import { refreshContractAnswers } from "../src/contracts/answers.js";
 import { eq } from "drizzle-orm";
 import { contractImports, contracts, places } from "../src/db/schema.js";
 import { createTestDb, resetDb } from "./helpers.js";
@@ -327,6 +328,30 @@ describe("contract routes", () => {
     expect(municipalities.body.items).toEqual([{ key: "LOCAL-060300", label: "Coimbra", count: 1, total: 906352.76 }]);
     const procedures = await get("/contracts/stats?by=procedure");
     expect(procedures.body.items[0]).toMatchObject({ key: "public_tender", label: "Concurso público" });
+  });
+
+  it("answers the contracts page from the totals stored after an import", async () => {
+    const before = {
+      entities: (await get("/contracts/stats?by=entity&limit=8")).body,
+      place: (await get("/contracts/stats?by=supplier&place=LOCAL-060300")).body,
+      procedures: (await get("/contracts/procedures?place=LOCAL-060300")).body,
+    };
+    expect(await refreshContractAnswers(db)).toBeGreaterThan(20);
+
+    // A contract changes without an import: the stored answers stand, as computed.
+    await db.update(contracts).set({ price: 1 }).where(eq(contracts.id, "101"));
+    const entities = (await get("/contracts/stats?by=entity&limit=8")).body;
+    expect(entities).toEqual(before.entities);
+    expect((await get("/contracts/stats?by=supplier&place=LOCAL-060300")).body).toEqual(before.place);
+    expect((await get("/contracts/procedures?place=LOCAL-060300")).body).toEqual(before.procedures);
+    // Fewer than stored: the first ones.
+    expect((await get("/contracts/stats?by=entity&limit=1")).body.items).toEqual(entities.items.slice(0, 1));
+    // Other filters are computed on the request, with the data as it is now.
+    expect((await get("/contracts/stats?by=entity&procedure=public_tender")).body.items).toMatchObject([{ key: "506804240", total: 1 }]);
+
+    // The next refresh brings the change in.
+    await refreshContractAnswers(db);
+    expect((await get("/contracts/stats?by=entity&limit=8")).body.items.find((i: { key: string }) => i.key === "506804240").total).toBe(1);
   });
 
   it("summarises one party on both sides", async () => {
