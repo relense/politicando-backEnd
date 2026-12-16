@@ -3,6 +3,7 @@ import { loadDatabaseConfig } from "../config.js";
 import { createDb } from "../db/client.js";
 import { contractImports } from "../db/schema.js";
 import { contractFileRecords, fetchContractFiles, importContracts } from "../contracts/import.js";
+import { refreshContractAnswers } from "../contracts/answers.js";
 import { refreshPartyStats } from "../contracts/partyStats.js";
 import { recordImport, type ImportedFile } from "../sources/importLog.js";
 import { startRun } from "./runLog.js";
@@ -12,7 +13,8 @@ import { WATCHED } from "./watched.js";
  * Imports public contracts from BASE's open data (one file per year, regenerated weekly).
  * Run it weekly from the host's cron; it re-imports the current and previous year, since
  * contracts are often published months after they are signed. Then it recomputes each party's
- * totals (contract_party_stats), also when that table is still empty.
+ * totals (contract_party_stats) and the contracts page's totals and rankings (contract_answers,
+ * src/contracts/answers.ts), also when those tables are still empty.
  *
  *   npm run contracts:import                  this year and last year
  *   npm run contracts:import -- 2019 2020     those years
@@ -77,16 +79,17 @@ try {
     console.log(JSON.stringify({ year: file.year, ...stats, seconds: Math.round((Date.now() - started) / 1000) }));
   }
 
-  const empty = (await db.execute(sql`select 1 from contract_party_stats limit 1`)).rows.length === 0;
-  if (imported.length > 0 || empty) {
+  const empty = async (table: string) => (await db.execute(sql`select 1 from ${sql.identifier(table)} limit 1`)).rows.length === 0;
+  if (imported.length > 0 || (await empty("contract_party_stats")) || (await empty("contract_answers"))) {
     const started = Date.now();
     const rows = await refreshPartyStats(db);
+    const answers = await refreshContractAnswers(db, { log: console.log });
     // The API keeps contract answers until contract_imports changes: touch it again, so the
     // totals cached while this ran are recomputed with the new ones.
     if (imported.length > 0) await db.update(contractImports).set({ importedAt: new Date() }).where(inArray(contractImports.year, imported));
-    console.log(JSON.stringify({ partyStats: rows, seconds: Math.round((Date.now() - started) / 1000) }));
+    console.log(JSON.stringify({ partyStats: rows, answers, seconds: Math.round((Date.now() - started) / 1000) }));
     // Fresh statistics for the planner after a bulk write (autovacuum may take hours to get there).
-    await db.execute(sql`analyze contracts, contract_parties, contract_party_stats`);
+    await db.execute(sql`analyze contracts, contract_parties, contract_party_stats, contract_answers`);
   }
 } catch (error) {
   console.error(error);
