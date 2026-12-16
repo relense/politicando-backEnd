@@ -29,6 +29,11 @@ export const SHOW = {
   categories: [["News", "Daily News"], ["News", "Politics"]] as const,
   /** 3000×3000 JPG, uploaded to the CDN on deploy (src/db/seed.ts). */
   coverFile: "data/podcast/cover-3000.jpg",
+  /**
+   * The show's permanent id in Podcasting 2.0: UUIDv5 of "api.politicando.pt/podcast.xml" in the
+   * podcast namespace (ead4c236-bf58-58c6-a2c6-a6b28d128cb6). Fixed forever, even if the feed moves.
+   */
+  guid: "79342f0f-c701-5369-bcd0-4773e620dfca",
 };
 
 const keys = new Map<string, Promise<string>>();
@@ -152,6 +157,7 @@ export const renderFeed = (episodes: Episode[], { coverUrl, now }: { coverUrl: s
     `    <itunes:image href="${escape(coverUrl)}"/>`,
     // Only we can move this feed to another host (podcast apps honour it).
     `    <podcast:locked owner="${SHOW.email}">yes</podcast:locked>`,
+    `    <podcast:guid>${SHOW.guid}</podcast:guid>`,
     ...items,
     "  </channel>",
     "</rss>",

@@ -1,8 +1,10 @@
-import { type SQL, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { CONTRACTS_DATASET_URL, PROCEDURES, type ProcedureKind, baseContractUrl } from "../../contracts/base.js";
-import { isPersonNif, partyStatsFor, type PartyStats } from "../../contracts/partyStats.js";
+import { proceduresKey, statsKey, storedAnswer } from "../../contracts/answers.js";
+import { partyStatsFor, type PartyStats } from "../../contracts/partyStats.js";
+import { computeProcedureTotals, computeStats, computeTotals, conditionsOf, groupOut, isPerson, procedureLabel, type Group, type Totals } from "../../contracts/stats.js";
 import type { Db } from "../../db/client.js";
 import { ApiError, notFound } from "../../errors.js";
 import { errorSchema } from "../shared.js";
@@ -10,7 +12,6 @@ import { cacheKey, createVersionedCache } from "./cache.js";
 
 const procedureKinds = PROCEDURES.map((p) => p.kind) as [ProcedureKind, ...ProcedureKind[]];
 const procedureByKind = new Map(PROCEDURES.map((p) => [p.kind, p]));
-const procedureLabel = (kind: string) => procedureByKind.get(kind as ProcedureKind)?.label ?? kind;
 
 const nifSchema = z.string().regex(/^[A-Za-z0-9-]{1,20}$/);
 
@@ -35,42 +36,15 @@ const filtersSchema = z.object({
 });
 type Filters = z.infer<typeof filtersSchema>;
 
-const conditionsOf = (f: Filters): SQL => {
-  const parts: SQL[] = [sql`true`];
-  if (f.procedure) parts.push(sql`c.procedure_kind = ${f.procedure}`);
-  // A personal NIF only finds a foreign company with that number, never a private individual (see isPerson).
-  const party = (role: "entity" | "supplier", nif: string) =>
-    sql`exists (select 1 from contract_parties p where p.contract_id = c.id and p.role = ${role} and p.nif = ${nif}${
-      isPersonNif(nif) ? sql` and p.country is not null and p.country <> 'PRT'` : sql``
-    })`;
-  if (f.entity) parts.push(party("entity", f.entity));
-  if (f.supplier) parts.push(party("supplier", f.supplier));
-  if (f.place) parts.push(sql`c.place_keys @> array[${f.place}]::text[]`);
-  if (f.q) parts.push(sql`to_tsvector('portuguese', c.object) @@ websearch_to_tsquery('portuguese', ${f.q})`);
-  if (f.from) parts.push(sql`c.published_at >= ${f.from}::date`);
-  if (f.to) parts.push(sql`c.published_at <= ${f.to}::date`);
-  if (f.minPrice !== undefined) parts.push(sql`c.price >= ${f.minPrice}`);
-  // The same expressions as contracts_cpv_division_idx, contracts_cpv_category_idx and contracts_cpv_code_idx.
-  if (f.cpv?.length === 2) parts.push(sql`left(c.cpv, 2) = ${f.cpv}`);
-  else if (f.cpv?.length === 5) parts.push(sql`left(c.cpv, 5) = ${f.cpv}`);
-  else if (f.cpv) parts.push(sql`split_part(c.cpv, '-', 1) = ${f.cpv.slice(0, 8)}`);
-  return sql.join(parts, sql` and `);
-};
-
 const partySchema = z.object({
   nif: z.string().describe('"" for a private individual, and when BASE publishes none'),
   name: z.string(),
   person: z.boolean().describe("A private individual (a personal Portuguese NIF): their NIF is never sent"),
 });
 
-/** A private individual: a personal NIF (1, 2, 3 or 45), from Portugal or of unknown country. */
-const isPerson = (nif: string, country: string | null) => isPersonNif(nif) && (country === null || country === "PRT");
 /** A party as sent: a private individual keeps their name, never their NIF. */
 const partyOut = (nif: string, name: string, country: string | null) =>
   isPerson(nif, country) ? { nif: "", name, person: true } : { nif, name, person: false };
-/** A ranking row keyed by NIF: a private individual keeps the row, without the NIF. */
-const groupOut = <T extends { key: string; country: string | null }>({ country, ...row }: T) =>
-  isPerson(row.key, country) ? { ...row, key: "", person: true } : { ...row, person: false };
 const procedureSchema = z.object({
   kind: z.enum(procedureKinds),
   label: z.string(),
@@ -160,9 +134,13 @@ export const contractRoutes =
   (db: Db, { warm = false, recheckMs = 0 }: ContractRoutesOptions = {}): FastifyPluginAsyncZod =>
   async (app) => {
     // Totals and charts scan every contract, and the data only changes when the weekly import
-    // runs: keep the answers until contract_imports says there's new data.
+    // runs: keep the answers until contract_imports says there's new data, or the job stores new
+    // answers (contract_answers).
     const version = async () =>
-      (await db.execute<{ v: string | null }>(sql`select max(imported_at)::text as v from contract_imports`)).rows[0]?.v ?? "none";
+      (
+        await db.execute<{ v: string }>(sql`select concat_ws('|', (select max(imported_at)::text from contract_imports),
+          (select max(computed_at)::text from contract_answers)) as v`)
+      ).rows[0]?.v ?? "none";
     const cache = createVersionedCache<unknown>({ version, checkEveryMs: recheckMs });
     // Answers for one contract or one company (similar contracts, a party's page): a crawl makes
     // thousands of them, so they're kept apart and can't push the totals above out of memory.
@@ -368,69 +346,36 @@ export const contractRoutes =
       async (request) => stats(request.query),
     );
 
+    // The contracts page's own questions (no filter, or only a place) were answered by the import
+    // job and stored (src/contracts/answers.ts); anything else is computed here.
     async function procedureTotals(query: z.infer<typeof proceduresQuery>) {
-      return cached("procedures", query, () => heavy(async () => {
-        const rows = await db.execute<{ kind: string; count: number; total: number }>(sql`
-          select c.procedure_kind as kind, count(*)::int as count, round(coalesce(sum(c.price), 0)::numeric, 2)::float8 as total
-          from contracts c where ${conditionsOf(query)} group by 1`);
-        const byKind = new Map(rows.rows.map((r) => [r.kind, r]));
-        return {
-          items: PROCEDURES.map((p) => ({ ...p, count: byKind.get(p.kind)?.count ?? 0, total: byKind.get(p.kind)?.total ?? 0 })),
-        };
-      }));
+      return cached("procedures", query, async () =>
+        (await storedAnswer<Awaited<ReturnType<typeof computeProcedureTotals>>>(db, proceduresKey(query))) ??
+        heavy(() => computeProcedureTotals(db, query)),
+      );
     }
 
     async function stats(query: z.infer<typeof statsQuery>) {
-      return cached("stats", query, () => heavy(async () => {
-        const { by, order, limit, ...filters } = query;
-        const where = conditionsOf(filters);
-        const top = sql`order by ${order === "count" ? sql`count` : sql`total`} desc, key limit ${limit}`;
-        const aggregates = sql`count(*)::int as count, round(coalesce(sum(c.price), 0)::numeric, 2)::float8 as total`;
-        let statement: SQL;
-        if (by === "year" || by === "month") {
-          // By signing date (publication date when there is none): BASE splits its yearly files that way,
-          // so each year we imported is complete. Years we didn't import are left out: the few contracts
-          // dated in them (late or misdated records) would show as a tiny, misleading year.
-          // A literal, not a parameter: Postgres must see key and label as the same expression.
-          const period = sql.raw(
-            by === "year" ? "to_char(coalesce(c.signed_at, c.published_at), 'YYYY')" : "to_char(coalesce(c.signed_at, c.published_at), 'YYYY-MM')",
-          );
-          statement = sql`select ${period} as key, ${period} as label, ${aggregates}
-            from contracts c where ${where}
-              and extract(year from coalesce(c.signed_at, c.published_at))::int in (select year from contract_imports)
-            group by 1 order by 1`;
-        } else if (by === "procedure") {
-          statement = sql`select c.procedure_kind as key, c.procedure_kind as label, ${aggregates}
-            from contracts c where ${where} group by 1 order by total desc`;
-        } else if (by === "entity" || by === "supplier") {
-          const role = by;
-          statement = sql`select p.nif as key, max(p.name) as label, ${aggregates},
-              mode() within group (order by p.country) as country
-            from contracts c join contract_parties p on p.contract_id = c.id and p.role = ${role}
-            where ${where} and p.nif <> '' group by p.nif ${top}`;
-        } else {
-          statement = sql`select pl.key, max(pl.name) as label, ${aggregates}
-            from contracts c cross join unnest(c.place_keys) as k(key) join places pl on pl.key = k.key and pl.level = ${by}
-            where ${where} group by pl.key ${top}`;
-        }
-        // One after another (one connection, not four); the totals are the same for every grouping
-        // of the same filters, so they're computed once for all of them.
-        const rows = await db.execute<z.infer<typeof groupSchema> & { country?: string | null }>(statement);
-        const totals = await cached("totals", filters, () => db.execute<{ count: number; total: number }>(sql`select ${aggregates} from contracts c where ${where}`));
-        const imports = await db.execute<{ at: string | null; years: number[] }>(
+      const answer = await cached("stats", query, async () => {
+        const stored = await storedAnswer<{ items: Group[]; totals: Totals }>(db, statsKey(query));
+        if (stored) return { ...stored, items: stored.items.slice(0, query.limit) };
+        // The totals are the same for every grouping of the same filters: computed once for all of them.
+        return heavy(() => computeStats(db, query, (filters) => cached("totals", filters, () => computeTotals(db, filters))));
+      });
+      // When and which years: one small row, kept like the rest until the next import.
+      const imports = await cached("imports", {}, async () =>
+        (await db.execute<{ at: string | null; years: number[] }>(
           sql`select max(imported_at)::text as at, coalesce(array_agg(year::int order by year), '{}') as years from contract_imports`,
-        );
-        return {
-          by,
-          items: rows.rows.map((r) =>
-            by === "procedure" ? { ...r, label: procedureLabel(r.key) } : by === "entity" || by === "supplier" ? groupOut({ ...r, country: r.country ?? null }) : r,
-          ),
-          totals: totals.rows[0] ?? { count: 0, total: 0 },
-          updatedAt: imports.rows[0]?.at ?? null,
-          years: imports.rows[0]?.years ?? [],
-          source: CONTRACTS_DATASET_URL,
-        };
-      }));
+        )).rows[0],
+      );
+      return {
+        by: query.by,
+        items: answer.items,
+        totals: answer.totals,
+        updatedAt: imports?.at ?? null,
+        years: imports?.years ?? [],
+        source: CONTRACTS_DATASET_URL,
+      };
     }
 
     app.get(

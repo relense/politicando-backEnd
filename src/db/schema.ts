@@ -1117,6 +1117,17 @@ export const contractPartyStats = pgTable(
   (table) => [primaryKey({ columns: [table.nif, table.role] })],
 );
 
+/**
+ * The contracts page's totals and rankings, computed by the import job after each import
+ * (src/contracts/answers.ts) so the API never adds up every contract on a request. Keyed like
+ * "stats?by=entity&order=total&place=LOCAL-060300"; the value is the answer as the API sends it.
+ */
+export const contractAnswers = pgTable("contract_answers", {
+  key: text().primaryKey(),
+  value: jsonb().notNull(),
+  computedAt: timestamp("computed_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** Which yearly BASE files were imported, so the weekly job skips files that haven't changed. */
 export const contractImports = pgTable("contract_imports", {
   year: smallint().primaryKey(),

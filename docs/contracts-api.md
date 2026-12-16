@@ -203,15 +203,17 @@ One NIF, which can be a public body, a company or both:
 ## Performance
 
 The totals and charts (`/contracts/procedures`, `/contracts/stats`, `/contracts/parties/:nif`)
-add up all ~690k contracts, which takes 2–4 s per call on the production database. The data
-only changes once a week (the import on Sunday night), so the API keeps these answers in memory until
-the next import that changes something:
+add up millions of contracts: the biggest (by entity or supplier, no filters) take longer than the
+API's 15 s limit. The data only changes once a week, so **the import job computes the contracts
+page's answers and stores them** (`contract_answers`, `src/contracts/answers.ts`), and the API
+only reads them (a few milliseconds, also right after a deploy):
 
-- The page with no filters (procedures, `stats` by year, plus entity, supplier and municipality
-  with `limit=8`) is computed when the server starts and right after each import, so it
-  answers in a few milliseconds.
-- Anything else (a town's page, another `limit`, a party page) is slow the first time it's
-  asked for after an import or a deploy, then instant.
+- With no filters: `/contracts/procedures`, and `/contracts/stats` by every grouping (rankings
+  in both orders, the first 100; any `limit` up to 100 gets the first ones).
+- For each municipality and district (`place=` alone): `/contracts/procedures`, and
+  `/contracts/stats` by `year`, and by `entity` and `supplier` ordered by `total`.
+- Anything else (other filters, a town's ranking by `count`, a party page) is computed on the
+  request, then kept in memory until the next import.
 - `GET /contracts` (the list) isn't cached; it's paged and uses indexes (~0.2 s).
 - `sort=closest` ("similar contracts") is cached the same way, per query.
 - **At most 3 of the heavy reads run at once.** These are the totals and charts, `sort=closest` and
