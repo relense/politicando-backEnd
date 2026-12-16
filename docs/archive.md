@@ -56,8 +56,9 @@ looked up. They're never logged.
 
 ### News items: `archive` next to `url`
 
-Everywhere a news item appears (`GET /articles`, `/articles/:id`, stories, people's and parties'
-pages):
+Everywhere a news item appears (`GET /articles`, `/articles/:id`, people's and parties' pages),
+and on each of a story's `sources[]` (`GET /stories`, `/stories/:id`: the feed's «Ler no …» links
+and «Como cada um contou»):
 
 ```json
 {

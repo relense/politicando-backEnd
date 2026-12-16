@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { archiveSchema } from "../../archive/api.js";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Db } from "../../db/client.js";
@@ -43,6 +44,7 @@ const storySourceSchema = z.object({
   articleId: z.number(),
   title: z.string().describe("How this outlet headlined it"),
   url: z.string(),
+  archive: archiveSchema.nullable(),
   publishedAt: z.string(),
   imageUrl: z.string().nullable().describe("This outlet's own photo for its article, or null"),
 });
@@ -282,6 +284,7 @@ export const storyRoutes =
               articleId: a.id,
               title: a.title,
               url: a.url,
+              archive: a.archive,
               publishedAt: a.publishedAt.toISOString(),
               imageUrl: a.imageUrl ?? null,
             })),
