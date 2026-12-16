@@ -48,7 +48,8 @@ const MIN_TEXT = 200;
 /** After a failure, wait this many hours times the number of tries (up to a week). */
 const RETRY_HOURS = 12;
 const MAX_RETRY_HOURS = 7 * 24;
-const DEFAULT_LIMIT = 150;
+/** Texts read per run (PDFs on parlamento.pt, which we keep requests to low): about the new initiatives of a busy day. */
+const DEFAULT_LIMIT = 60;
 
 /** A model's answer, if it's one: a sentence or three of sensible length. */
 export const cleanInitiativeSummary = (value: unknown) => {

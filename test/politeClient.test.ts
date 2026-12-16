@@ -55,6 +55,11 @@ describe("politeClient", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it("says when robots.txt itself was refused, rather than disallowing", async () => {
+    const fetch = fakeFetch({ [ROBOTS]: [403, ""], "https://a.pt/x": [200, "no"] });
+    expect(await clientWith(fetch).client.get("https://a.pt/x")).toEqual({ status: "blocked", reason: "robots.txt answered HTTP 403" });
+  });
+
   it("reports a refusal as final and an outage as retryable", async () => {
     const fetch = fakeFetch({
       "https://a.pt/forbidden": [403, ""],
@@ -78,6 +83,14 @@ describe("politeClient", () => {
     const { client, sleep } = clientWith(fetch);
     await Promise.all([client.get("https://a.pt/1"), client.get("https://a.pt/2")]);
     expect(sleep).toHaveBeenCalledWith(15_000);
+  });
+
+  it("asks parlamento.pt more slowly than other sites", async () => {
+    const fetch = fakeFetch({ "https://www.parlamento.pt/1": [200, ""], "https://www.parlamento.pt/2": [200, ""] });
+    const { client, sleep } = clientWith(fetch);
+    await Promise.all([client.get("https://www.parlamento.pt/1"), client.get("https://www.parlamento.pt/2")]);
+    expect(sleep).toHaveBeenCalledWith(5_000);
+    expect(sleep).not.toHaveBeenCalledWith(2_000);
   });
 
   it("sends only one request at a time to a host", async () => {
