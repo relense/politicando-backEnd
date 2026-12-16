@@ -24,8 +24,8 @@ Base path: `/api/v2`. Errors use the usual `{ error: { code, message } }`.
 
 ## Filters (shared)
 
-`GET /contracts`, `GET /contracts/stats` and `GET /contracts/procedures` take the same filters,
-combined with AND:
+`GET /contracts` takes these filters, combined with AND. `GET /contracts/stats` and
+`GET /contracts/procedures` take **only `place`** (see Performance): any other parameter answers 400.
 
 | param | meaning |
 | --- | --- |
@@ -111,7 +111,7 @@ The summary above, plus:
 ## GET /contracts/procedures
 
 Every procedure kind, in a fixed order, with a plain explanation and how many contracts and
-euros it accounts for under the filters (except `procedure`):
+euros it accounts for, for the whole country or one `place` (a municipality or district):
 
 ```json
 { "items": [{ "kind": "direct_award", "label": "Ajuste direto", "plain": "A entidade pública escolhe a empresa…", "count": 90023, "total": 2960305772.12 }] }
@@ -122,7 +122,7 @@ Good for a "how public money is spent" bar or donut: open competition (`public_t
 
 ## GET /contracts/stats
 
-Query: the filters, plus:
+Query: `place` (optional), plus:
 
 - `by` (required): `year`, `month`, `procedure`, `entity`, `supplier`, `municipality`, `district`
 - `order=total|count` (default `total`) and `limit` (1-100, default 20). These apply to
@@ -196,42 +196,40 @@ One NIF, which can be a public body, a company or both:
   with `key: ""`.
 - `person` is always `false`: a private individual's NIF answers **404**, as if it were in no
   contract, so they never have a page, even by typing the URL.
-- The totals are recomputed after each weekly import (`contract_party_stats`), so they match
-  the data the rest of the page shows.
+- The whole page is recomputed after each weekly import (`contract_party_stats`): 503
+  `not_ready` before the job's first run after a deploy.
 - 404 if the NIF is in no contract.
 
 ## Performance
 
-The totals and charts (`/contracts/procedures`, `/contracts/stats`, `/contracts/parties/:nif`)
-add up millions of contracts: the biggest (by entity or supplier, no filters) take longer than the
-API's 15 s limit. The data only changes once a week, so **the import job computes the contracts
-page's answers and stores them** (`contract_answers`, `src/contracts/answers.ts`), and the API
-only reads them (a few milliseconds, also right after a deploy):
+Contract totals add up millions of contracts: the biggest take longer than the API's 15 s limit.
+The data only changes once a week, so **the import job computes every total the site shows and
+stores it**, and the API only reads it (milliseconds). The totals can be a little behind the list
+until the job's next run; that's on purpose.
 
-- With no filters: `/contracts/procedures`, and `/contracts/stats` by every grouping (rankings
-  in both orders, the first 100; any `limit` up to 100 gets the first ones).
-- For each municipality and district (`place=` alone): `/contracts/procedures`, and
-  `/contracts/stats` by `year`, and by `entity` and `supplier` ordered by `total`.
-- Anything else (other filters, a town's ranking by `count`, a party page) is computed on the
-  request, then kept in memory until the next import.
-- `GET /contracts` (the list) isn't cached; it's paged and uses indexes (~0.2 s).
-- `sort=closest` ("similar contracts") is cached the same way, per query.
-- **At most 3 of the heavy reads run at once.** These are the totals and charts, `sort=closest` and
-  the party pages, when not cached. Up to 30 more wait their turn. Past that, the API answers
-  **503 `busy`** at once. It protects the database from crawls: today a crawl of contract pages
-  took the whole API down. Treat it as "try later": hide the section, never show "nothing found".
-  Don't keep the page in the cache for a day.
+- **Stored** (`contract_answers`, `src/contracts/answers.ts`):
+  - the whole country: `/contracts/procedures`, and `/contracts/stats` by every grouping
+    (rankings in both orders, the first 100; any `limit` up to 100 gets the first ones);
+  - each municipality and district (`place=`): `/contracts/procedures`, and `/contracts/stats`
+    by `year`, and by `entity` and `supplier` ordered by `total`;
+  - each place's `contracts` block on `GET /places/:key`.
+- **Each party's page** (`/contracts/parties/:nif`): stored in `contract_party_stats`, name,
+  counterparts and newest contracts included.
+- **Not stored, not computed:** other filters on the totals, or another grouping for a place,
+  answer **400** (`not_available` for a grouping a place doesn't keep).
+- **Before the job's first run after a deploy:** **503 `not_ready`** ("try again shortly"), and
+  `contracts: null` on a place's page. Hide the section, never show "nothing found".
+- `GET /contracts` (the list, with any filter) uses indexes (~0.2 s), not cached.
+- `sort=closest` ("similar contracts") is the one heavy read still done on a request: cached per
+  query, at most 3 at once, up to 30 more waiting, past that **503 `busy`**.
 
 What helps on the frontend side (`app/contratos/page.tsx`):
 
 - **Don't wait for `getProcedureTotals` before the rest.** It's awaited on its own (for the
   404 → "coming soon" check), so every other request only starts after it finishes. Put it
   in the same `Promise.all` and check for the 404 afterwards.
-- Ask for the same `limit` values the page already uses (8 for the top lists, the default for
-  years) so requests hit what's already computed.
-- Use the same filter values (`place`, nothing else) for the charts. The `tipo`, `q`,
-  `ordem`, `entidade` and `fornecedor` filters only affect the list, so keeping them out of
-  the stats calls keeps those requests cached.
+- The charts take `place` and nothing else: the `tipo`, `q`, `ordem`, `entidade` and
+  `fornecedor` filters only apply to the list.
 
 ## Notes for wording
 

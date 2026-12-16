@@ -242,6 +242,23 @@ services:
       - key: DATABASE_URL
         fromDatabase: { name: politicando-db, property: connectionString }
 
+  # Web archive copies of every outside link the site shows, and whether each still works
+  # (docs/archive.md). Hourly at :40, away from the ingest's quarter hours; each run is bounded.
+  - type: cron
+    name: politicando-archive
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    schedule: "40 * * * *"
+    dockerCommand: node dist/jobs/archiveLinks.js
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: politicando-db, property: connectionString }
+      - key: ARCHIVE_ORG_ACCESS_KEY
+        sync: false
+      - key: ARCHIVE_ORG_SECRET_KEY
+        sync: false
+
   # Party leadership against each party's own site, on the 1st of each month (docs/leadership-watch.md).
   # Possible changes go to the admin feedback inbox; the news is watched by politicando-ingest.
   - type: cron

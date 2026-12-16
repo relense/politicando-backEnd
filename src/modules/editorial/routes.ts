@@ -1,4 +1,6 @@
 import { limitKey } from "../../accounts/participant.js";
+import { archiveSchema, archivesOf } from "../../archive/api.js";
+import { linksOfPost } from "../../archive/links.js";
 import { createHash } from "node:crypto";
 import { and, arrayContains, count, countDistinct, desc, eq, like, or, sql } from "drizzle-orm";
 import type { FastifyPluginAsyncZod, ZodTypeProvider } from "fastify-type-provider-zod";
@@ -53,7 +55,12 @@ const publicSummarySchema = summarySchema.extend({
   views: z.number().describe("Reads since publication: one per reader per day"),
   recentViews: z.number().optional().describe("Reads in the last `days` (sort=popular only); the list is sorted by it"),
 });
-const postSchema = publicSummarySchema.extend({ body: bodySchema });
+const postSchema = publicSummarySchema.extend({
+  body: bodySchema,
+  links: z
+    .record(z.string(), archiveSchema)
+    .describe("Web archive copies of the outside links in its sources and text, keyed by the link exactly as written; a link without any yet is left out"),
+});
 const adminPostSchema = summarySchema.extend({ body: bodySchema,
   status: z.enum(["draft", "published"]),
   authorId: z.number().nullable(),
@@ -223,7 +230,8 @@ export const editorialRoutes =
           .from(editorialPosts)
           .where(and(eq(editorialPosts.slug, request.params.slug), eq(editorialPosts.status, "published")));
         if (!row) throw notFound("Post");
-        return { ...present(row.post), views: row.views, commentCount: row.commentCount, body: row.post.body };
+        const links = await archivesOf(db, linksOfPost(row.post));
+        return { ...present(row.post), views: row.views, commentCount: row.commentCount, body: row.post.body, links };
       },
     );
 
