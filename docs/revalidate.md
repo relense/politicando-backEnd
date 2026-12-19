@@ -34,7 +34,9 @@ Content-Type: application/json
 | `parliament` | initiatives, votes, deputies, parties' parliament data | the parliament sync |
 | `government` | government, President, people's links | the government sync |
 | `budget` | `/budget` and everything under it | the Budget sync (hourly, `:35`), only when the parliament's file changed, and a deploy that changed the after-the-vote notes (`src/budget/afterVote.ts`) |
-| `elections` | `/elections` and every election page | a deploy that changed the elections archive (`src/elections/archive/`) |
+| `elections` | `/elections` and every election page, `/places`, `/local-officials` | a deploy that changed the elections archive (`src/elections/archive/`) or the names of local officials (`data/*-eleitos.json`), and the elections import (`npm run elections:import`, when its environment has the two settings below) |
+| `contracts` | `/contracts` and everything under it | the contracts import (weekly, Sunday 03:00 UTC), when it imported or recomputed something |
+| `records` | `/cases`, `/interests` (and `/interests/contracts`) | the admin (with `government`, as people's pages count them): a published case edited, published or unpublished; a published interest added, edited, unpublished or deleted. Also the contracts import (interests link to contracts) |
 | `blog` | `/editorial` lists and posts | a post going live, changing or coming off through the publish API or the admin (publish, unpublish, feature, unfeature, editing a live post), the import script, and a deploy that changed a post in `content/editorial` |
 
 Tag the site's `fetch` calls with these names (`next: { tags: ["news"] }`). The site's own
@@ -46,6 +48,6 @@ One secret, the same on both sides: `openssl rand -hex 32`.
 
 - **Backend** (Render: `politicando-api` and the crons `politicando-ingest`,
   `politicando-parliament-sync`, `politicando-government-sync`, `politicando-agenda`,
-  `politicando-budget`):
+  `politicando-budget`, `politicando-contracts`):
   `FRONTEND_REVALIDATE_URL` and `REVALIDATE_SECRET`. Either empty turns the pings off.
 - **Frontend:** `REVALIDATE_SECRET`.

@@ -43,9 +43,8 @@ export const decodeOffset = (value: string) => {
 export const foldText = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 export const searchWords = (q: string) => [...new Set(foldText(q).split(/[^\p{L}\p{N}]+/u).filter(Boolean))].slice(0, 10);
 export const escapeLike = (word: string) => word.replace(/[\\%_]/g, (c) => `\\${c}`);
-// translate() instead of the unaccent extension: no extension to install, and it covers Portuguese.
-export const FOLDED_TEXT = sql`translate(lower(articles.title || ' ' || articles.excerpt),
-  'áàâãäåéèêëíìîïóòôõöúùûüçñý', 'aaaaaaeeeeiiiiooooouuuucny')`;
+/** Title and excerpt, folded (stored and indexed: articles.search_text). */
+export const FOLDED_TEXT = sql`articles.search_text`;
 
 /** The homepage's "today" box: counts for a period, from an instant the site works out (05:00 Lisbon). */
 const countsQuery = z.object({

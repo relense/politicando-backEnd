@@ -181,6 +181,13 @@ Per reader IP: 300 requests a minute overall, with tighter limits on posting. Th
 renders pages on its own server, so it sends the reader's IP with a shared `FRONTEND_API_KEY`
 to keep limits per reader. See `docs/rate-limits.md`.
 
+## Speed
+
+- **Heavy totals come from the jobs.** Rankings, counts over many rows and anything worked out from a whole dataset are computed by the cron that imports the data, and stored; the API only reads them (as in `docs/contracts-api.md`, "Performance"). A short delay after an import is fine, a slow page isn't.
+- **Search reads stored, indexed copies.** Text that `?q=` matches is kept folded (lowercase, no accents) and as Portuguese stems by Postgres itself (generated columns such as `articles.search_text`, `initiatives.title_folded` and `title_words`), with trigram (`pg_trgm`) and full-text indexes. Folding every row on each search took about a second in production.
+- **Caches the site refreshes from recheck on every request.** A job pings the site right after it writes, and the site fetches at once and keeps the answer for a day: a cache that rechecks once a minute would hand it the old data. The votes, elections and contracts caches check on every request (a few ms).
+- **Compare text with `src/modules/collators.ts`**, not `localeCompare(b, locale, options)` in a sort: that builds a new comparer per call (50 ms to sort one deputy's votes).
+
 ## Forums and editorial
 
 Anonymous party forums (`/forums`, `docs/forums-api.md`): no accounts, reCAPTCHA and rate

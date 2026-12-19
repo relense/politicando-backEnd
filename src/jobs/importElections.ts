@@ -6,6 +6,7 @@ import { ARCHIVE, importArchive } from "../elections/archive/index.js";
 import { importElection } from "../elections/import.js";
 import { importMayors } from "../elections/mayors.js";
 import { createPoliteClient } from "../ingestion/politeClient.js";
+import { createRevalidator } from "../revalidate.js";
 import { notingPages, recordImport } from "../sources/importLog.js";
 
 /*
@@ -39,6 +40,7 @@ const client = createPoliteClient({ defaultDelayMs: 1_000 });
 // Every results file read goes in the import log (src/sources/importLog.ts), one row per election.
 const pages = notingPages(client);
 
+let imported = 0;
 try {
   if (historic.length > 0) console.log(JSON.stringify({ historic: await importArchive(db, historic) }));
   for (const election of chosen) {
@@ -54,11 +56,15 @@ try {
       const mayors = await importMayors(db, pages.source, election);
       await recordImport(db, { source: "elections", dataset: election.id, file: { url: sourceUrl(election), files: pages.take() }, records: stats.places });
       console.log(JSON.stringify({ election: election.id, ...stats, candidates, ...(mayors.candidates > 0 && { mayors }) }));
+      imported++;
     } catch (error) {
       console.error(`${election.id} failed:`, error instanceof Error ? error.message : error);
       process.exitCode = 1;
     }
   }
+  // The site keeps election, place and local official pages for a day (needs FRONTEND_REVALIDATE_URL
+  // and REVALIDATE_SECRET in the environment this runs in; without them, nothing is sent).
+  if (historic.length > 0 || imported > 0) await createRevalidator()(["elections"]);
 } catch (error) {
   console.error("Election import failed:", error);
   process.exitCode = 1;

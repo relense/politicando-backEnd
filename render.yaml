@@ -241,6 +241,11 @@ services:
     envVars:
       - key: DATABASE_URL
         fromDatabase: { name: politicando-db, property: connectionString }
+      # Tells the website to refresh /contracts and /interests after an import (docs/revalidate.md).
+      - key: FRONTEND_REVALIDATE_URL
+        sync: false
+      - key: REVALIDATE_SECRET
+        sync: false
 
   # Web archive copies of every outside link the site shows, and whether each still works
   # (docs/archive.md). Hourly at :40, away from the ingest's quarter hours; each run is bounded.
