@@ -4,7 +4,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { readFirstSheet, unzip } from "../src/elections/xlsx.js";
 import { electionCandidates, electionResults, elections, electionTurnout, places } from "../src/db/schema.js";
-import { importLocalElected, membersOf, parseElectedSheet, type LocalElectedFile } from "../src/places/localElected.js";
+import { importLocalElected, membersOf, refreshLocalElectedFlags, parseElectedSheet, type LocalElectedFile } from "../src/places/localElected.js";
 import { syncLocalOfficials } from "../src/places/localOfficials.js";
 import { createTestDb, resetDb } from "./helpers.js";
 
@@ -267,6 +267,25 @@ describe("local elected officials by name", () => {
     expect(ma.items.map((i: { name: string }) => i.name)).toEqual(["Marlene Gaio"]);
     const ana = (await get("/local-officials/search?q=ana")).body.items.map((i: { name: string; organ: string }) => [i.name, i.organ]);
     expect(ana[0]).toEqual(["Ana Costa", "AF"]);
+  });
+
+  it("stores who is shown and who presides, and follows new results", async () => {
+    await seed();
+    await importLocalElected(db, FILE);
+    const flags = async () =>
+      (await db.execute<{ name: string; shown: boolean; presides: boolean }>(sql`select name, shown, presides from local_elected where place_key = 'LOCAL-010103' order by name`)).rows;
+    expect(await flags()).toEqual([
+      { name: "ANA COSTA", shown: true, presides: false },
+      { name: "EVA DIAS", shown: true, presides: false },
+      { name: "RUI DE SOUSA", shown: true, presides: true },
+    ]);
+    // A recount puts the other list in front: its first name presides once the flags are refreshed.
+    await db.execute(sql`update election_results set votes = 400 where place_key = 'LOCAL-010103' and list = 'PPD/PSD.MPT'`);
+    expect(await refreshLocalElectedFlags(db)).toBe(2);
+    expect((await flags()).filter((f) => f.presides).map((f) => f.name)).toEqual(["ANA COSTA"]);
+    expect(await refreshLocalElectedFlags(db)).toBe(0);
+    // A list missing names on the map is never shown.
+    expect((await db.execute(sql`select count(*)::int as n from local_elected where organ = 'AM' and list = 'PS' and shown`)).rows[0]).toEqual({ n: 0 });
   });
 
   it("pages through the search in the same order, best match first", async () => {

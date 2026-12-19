@@ -894,6 +894,13 @@ export const localElected = pgTable(
     position: smallint().notNull(),
     /** As published, in capitals. */
     name: text().notNull(),
+    /**
+     * Shown as a council member: the list won seats and its names add up to them. Worked out on
+     * import (refreshLocalElectedFlags, src/places/localElected.ts), so the search only reads it.
+     */
+    shown: boolean().notNull().default(false),
+    /** First name on the most-voted list of a câmara or junta (CM, AF): its president. Worked out on import. */
+    presides: boolean().notNull().default(false),
   },
   (table) => [
     primaryKey({ columns: [table.electionId, table.placeKey, table.organ, table.list, table.position] }),
