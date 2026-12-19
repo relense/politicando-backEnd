@@ -589,6 +589,13 @@
       "when": 1797501260634,
       "tag": "0083_search_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797687139745,
+      "tag": "0084_local_elected_flags",
+      "breakpoints": true
     }
   ]
 }

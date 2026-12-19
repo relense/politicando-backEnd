@@ -131,25 +131,13 @@ export const localOfficialRoutes =
           with latest as (
             select s.election_id from local_elected_sources s join elections el on el.id = s.election_id order by el.date desc limit 1
           ),
-          hits as (
-            select e.election_id, e.place_key, e.organ, e.list, e.position, e.name, ${score} as score
-            from local_elected e join latest using (election_id)
-            where ${matches}
-          ),
-          -- The same people as council members on the place page: lists with seats whose names add
-          -- up to them, and the first name on the most-voted list presiding (CM, AF).
+          -- The same people as council members on the place page (shown and presides are worked
+          -- out on import: refreshLocalElectedFlags, src/places/localElected.ts).
           shown as (
-            select h.*, r.label as result_label,
-              h.organ <> 'AM' and h.position = 1 and h.list = (
-                select w.list from election_results w
-                where w.election_id = h.election_id and w.place_key = h.place_key and w.organ = h.organ and coalesce(w.mandates, 0) > 0
-                order by w.votes desc, w.mandates desc limit 1
-              ) as presides
-            from hits h
-            join election_results r on r.election_id = h.election_id and r.place_key = h.place_key and r.organ = h.organ and r.list = h.list
-            where coalesce(r.mandates, 0) > 0
-              and r.mandates = (select count(*) from local_elected x
-                where x.election_id = h.election_id and x.place_key = h.place_key and x.organ = h.organ and x.list = h.list)
+            select e.election_id, e.place_key, e.organ, e.list, e.position, e.name, e.presides, ${score} as score, r.label as result_label
+            from local_elected e join latest using (election_id)
+            join election_results r on r.election_id = e.election_id and r.place_key = e.place_key and r.organ = e.organ and r.list = e.list
+            where e.shown and ${matches}
           ),
           -- Sorted by plain columns, all ascending, so the cursor can be one row comparison.
           listed as (
