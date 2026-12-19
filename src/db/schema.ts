@@ -20,6 +20,7 @@ import {
 } from "drizzle-orm/pg-core";
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
 
 export const parties = pgTable("parties", {
   id: integer().primaryKey().generatedAlwaysAsIdentity(),
@@ -30,6 +31,9 @@ export const parties = pgTable("parties", {
   assemblySeats: smallint("assembly_seats").notNull().default(0),
   seatsAsOf: date("seats_as_of"),
 });
+
+/** Lowercase, without accents, as foldedSql in src/modules/search.ts writes it. */
+export const FOLD_LOWER_ARGS = "'áàâãäåéèêëíìîïóòôõöúùûüçñý', 'aaaaaaeeeeiiiiooooouuuucny'";
 
 export const articles = pgTable(
   "articles",
@@ -55,12 +59,19 @@ export const articles = pgTable(
     /** Its link's archived copies and health (link_archives), set by the archive job. Null until then. */
     linkId: integer("link_id").references((): AnyPgColumn => linkArchives.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * Title and excerpt, lowercase and without accents: what word search (?q=) matches, kept by
+     * Postgres so a search never folds every row.
+     */
+    searchText: text("search_text").generatedAlwaysAs(sql.raw(`translate(lower(title || ' ' || excerpt), ${FOLD_LOWER_ARGS})`)),
   },
   (table) => [
     index("articles_feed_idx").on(table.publishedAt.desc(), table.id.desc()),
     index("articles_story_idx").on(table.storyId),
     // The archive job's queue: shown articles whose link isn't recorded yet, newest first.
     index("articles_unlinked_idx").on(table.id.desc()).where(sql`link_id is null`),
+    // Word search (?q= on /articles and /stories), by trigrams: "like '%word%'".
+    index("articles_search_idx").using("gin", sql`${table.searchText} gin_trgm_ops`),
   ],
 );
 
@@ -496,11 +507,19 @@ export const initiatives = pgTable(
     /** Topic slugs from the title (src/parliament/plain.ts), e.g. ["habitacao", "impostos"]. */
     topics: text().array().notNull().default([]),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    /** The title's Portuguese words ("habitação" → "habit"), kept by Postgres, for word search. */
+    titleWords: tsvector("title_words").generatedAlwaysAs(sql`to_tsvector('portuguese', title)`),
+    /** The title, lowercase and without accents (as foldedSql writes it), for parts of words. */
+    titleFolded: text("title_folded").generatedAlwaysAs(sql.raw(`translate(lower(title), ${FOLD_LOWER_ARGS})`)),
   },
   (table) => [
     index("initiatives_feed_idx").on(table.phaseDate.desc(), table.id.desc()),
     index("initiatives_status_idx").on(table.status),
     index("initiatives_topics_idx").using("gin", table.topics),
+    // ?q= on GET /initiatives: Portuguese words, parts of the title, or the number.
+    index("initiatives_title_words_idx").using("gin", table.titleWords),
+    index("initiatives_title_search_idx").using("gin", sql`${table.titleFolded} gin_trgm_ops`),
+    index("initiatives_number_idx").on(table.number),
   ],
 );
 
@@ -879,6 +898,8 @@ export const localElected = pgTable(
   (table) => [
     primaryKey({ columns: [table.electionId, table.placeKey, table.organ, table.list, table.position] }),
     index("local_elected_place_idx").on(table.placeKey),
+    // Name search (GET /local-officials/search): folded names by trigrams, for "like '%word%'".
+    index("local_elected_name_search_idx").using("gin", sql`translate(upper(${table.name}), ${sql.raw(FOLD_ARGS)}) gin_trgm_ops`),
   ],
 );
 

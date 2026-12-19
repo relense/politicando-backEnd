@@ -13,6 +13,7 @@ import { initiativeColumns, initiativeSummarySchema, summarizeInitiatives } from
 import { fromVotes, votedInitiatives } from "../parliament/votesCache.js";
 import { errorSchema } from "../shared.js";
 import { cdnImages, deputyPhoto } from "../../storage/mirrorImages.js";
+import { compareNumeric } from "../collators.js";
 
 const lastElectionSchema = z
   .object({
@@ -323,7 +324,7 @@ export const partyRoutes =
           const votes = rows
             .flatMap((r) => r.votes.filter((v) => phase === "all" || DECIDING_VOTES.has(v.phase)).map((v) => ({ initiative: r.id, legislature: r.legislature, v })))
             // A total order, so page N is the same page on every request.
-            .sort((a, b) => b.v.date.localeCompare(a.v.date) || String(b.v.id).localeCompare(String(a.v.id), "en", { numeric: true }) || b.initiative - a.initiative);
+            .sort((a, b) => b.v.date.localeCompare(a.v.date) || compareNumeric(String(b.v.id), String(a.v.id)) || b.initiative - a.initiative);
 
           const summary = { total: votes.length, favor: 0, against: 0, abstention: 0, absent: 0, unknown: 0, split: 0 };
           const agreement = new Map(

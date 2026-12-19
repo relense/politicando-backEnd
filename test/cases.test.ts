@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { hashPassword } from "../src/admin/password.js";
 import { buildApp } from "../src/app.js";
 import { type CaseInput, publishProblems } from "../src/cases/model.js";
@@ -7,7 +7,8 @@ import { admins, governmentMembers } from "../src/db/schema.js";
 import { createTestDb, resetDb } from "./helpers.js";
 
 const { db, pool } = createTestDb();
-const app = await buildApp({ db, corsOrigins: [], verifyRecaptcha: async () => true, loginLimitPerMinute: 1000 });
+const revalidate = vi.fn(async () => {});
+const app = await buildApp({ db, corsOrigins: [], verifyRecaptcha: async () => true, loginLimitPerMinute: 1000, revalidate });
 
 const draft = (overrides: Partial<CaseInput> = {}): CaseInput => ({
   title: "Operação Exemplo",
@@ -54,6 +55,7 @@ describe("publish rules", () => {
 });
 
 beforeEach(async () => {
+  revalidate.mockClear();
   await resetDb(db);
   await db.insert(governmentMembers).values({ id: "maria", name: "Maria Exemplo" });
   await db.insert(admins).values([
@@ -74,6 +76,32 @@ const call = async (method: "GET" | "POST" | "PUT" | "DELETE", url: string, cook
   const response = await app.inject({ method, url: `/api/v2${url}`, headers: cookie ? { cookie } : {}, ...(payload && { payload }) });
   return { status: response.statusCode, body: response.body ? response.json() : null };
 };
+
+describe("telling the site", () => {
+  it("refreshes cases, interests and people's pages after a change the public can see, not for drafts", async () => {
+    const cookie = await login();
+    const pinged = () => revalidate.mock.calls.length;
+    const { body } = await call("POST", "/admin/cases", cookie, draft());
+    await call("PUT", `/admin/cases/${body.id}`, cookie, draft({ title: "Ainda rascunho" }));
+    expect(pinged()).toBe(0);
+    await call("POST", `/admin/cases/${body.id}/publish`, cookie);
+    expect(revalidate).toHaveBeenLastCalledWith(["records", "government"]);
+    await call("PUT", `/admin/cases/${body.id}`, cookie, draft({ title: "Corrigido" }));
+    await call("POST", `/admin/cases/${body.id}/unpublish`, cookie);
+    expect(pinged()).toBe(3);
+
+    const interest = {
+      personName: "Maria Exemplo", deputyId: null, governmentMemberId: "maria", kind: "company", entityName: "Exemplo, Lda",
+      nif: null, description: null, startDate: "2025-01-01", endDate: null, declaredAt: "2025-07-01",
+      sourceUrl: "https://entidadetransparencia.pt/x", sourceTitle: "Declaração única, 2025", published: false,
+    };
+    const created = await call("POST", "/admin/interests", cookie, interest);
+    expect(pinged()).toBe(3);
+    await call("PUT", `/admin/interests/${created.body.id}`, cookie, { ...interest, published: true });
+    await call("DELETE", `/admin/interests/${created.body.id}`, cookie);
+    expect(pinged()).toBe(5);
+  });
+});
 
 describe("curating cases", () => {
   it("keeps drafts private until published, and logs every step", async () => {

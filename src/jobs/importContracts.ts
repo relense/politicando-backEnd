@@ -5,6 +5,7 @@ import { contractImports } from "../db/schema.js";
 import { contractFileRecords, fetchContractFiles, importContracts } from "../contracts/import.js";
 import { refreshContractAnswers } from "../contracts/answers.js";
 import { refreshPartyStats } from "../contracts/partyStats.js";
+import { createRevalidator } from "../revalidate.js";
 import { recordImport, type ImportedFile } from "../sources/importLog.js";
 import { startRun } from "./runLog.js";
 import { WATCHED } from "./watched.js";
@@ -92,6 +93,8 @@ try {
     console.log(JSON.stringify({ partyStats: rows, answers, seconds: Math.round((Date.now() - started) / 1000) }));
     // Fresh statistics for the planner after a bulk write (autovacuum may take hours to get there).
     await db.execute(sql`analyze contracts, contract_parties, contract_party_stats, contract_answers`);
+    // The site keeps /contracts (and the interests linked to contracts) for a day: tell it.
+    await createRevalidator()(["contracts", "records"]);
   }
 } catch (error) {
   console.error(error);

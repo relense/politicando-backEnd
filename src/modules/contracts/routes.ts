@@ -120,26 +120,22 @@ const statsQuery = z.strictObject({
   place: filtersSchema.shape.place,
 });
 
-export interface ContractRoutesOptions {
-  /** How often to look for a new import, in ms (default every request: tests change data often). */
-  recheckMs?: number;
-}
-
 export const contractRoutes =
-  (db: Db, { recheckMs = 0 }: ContractRoutesOptions = {}): FastifyPluginAsyncZod =>
+  (db: Db): FastifyPluginAsyncZod =>
   async (app) => {
     // Totals and charts scan every contract, and the data only changes when the weekly import
     // runs: keep the answers until contract_imports says there's new data, or the job stores new
-    // answers (contract_answers).
+    // answers (contract_answers). Asked on every request (two tiny tables): the import job tells
+    // the site right after it writes, and the site's next fetch must not get the old answer.
     const version = async () =>
       (
         await db.execute<{ v: string }>(sql`select concat_ws('|', (select max(imported_at)::text from contract_imports),
           (select max(computed_at)::text from contract_answers)) as v`)
       ).rows[0]?.v ?? "none";
-    const cache = createVersionedCache<unknown>({ version, checkEveryMs: recheckMs });
+    const cache = createVersionedCache<unknown>({ version, checkEveryMs: 0 });
     // Answers for one contract or one company (similar contracts, a party's page): a crawl makes
     // thousands of them, so they're kept apart and can't push the totals above out of memory.
-    const pageCache = createVersionedCache<unknown>({ version, checkEveryMs: recheckMs, max: 1_000 });
+    const pageCache = createVersionedCache<unknown>({ version, checkEveryMs: 0, max: 1_000 });
     const cached = <T>(name: string, query: Record<string, unknown>, compute: () => Promise<T>) =>
       cache.get(cacheKey(name, query), compute) as Promise<T>;
     const pageCached = <T>(name: string, query: Record<string, unknown>, compute: () => Promise<T>) =>
