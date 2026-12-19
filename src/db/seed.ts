@@ -55,7 +55,10 @@ export const seed = async (db: Db) => {
   // Cheap, and keeps local officials in step with the election data after each deploy.
   console.log(JSON.stringify(await syncLocalOfficials(db)));
   // Names of everyone elected locally (data/*-eleitos.json); does nothing unless a file changed.
-  console.log(JSON.stringify({ localElected: await importLocalElectedFiles(db) }));
+  const localElected = await importLocalElectedFiles(db);
+  console.log(JSON.stringify({ localElected }));
+  // Places and local officials are refreshed with the elections.
+  if (localElected.some((r) => !("skipped" in r))) await createRevalidator()(["elections"]);
   // Elections from the CNE's maps (src/elections/archive/): only those whose figures changed are rewritten.
   const archive = await importArchive(db);
   console.log(JSON.stringify({ electionArchive: archive.changed.length ? archive.changed : "unchanged" }));

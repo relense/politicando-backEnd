@@ -7,6 +7,7 @@ import { assertPeopleExist, loadCases, saveCase } from "../../cases/store.js";
 import type { Db } from "../../db/client.js";
 import { cases, interests } from "../../db/schema.js";
 import { ApiError, notFound } from "../../errors.js";
+import type { Revalidate } from "../../revalidate.js";
 import { errorSchema } from "../shared.js";
 
 /*
@@ -27,9 +28,12 @@ const storedCaseSchema = caseInputSchema.extend({
 const storedInterestSchema = interestInputSchema.extend({ id: z.number(), updatedAt: z.string() });
 
 export const adminRecordRoutes =
-  (db: Db): FastifyPluginAsyncZod =>
+  (db: Db, { revalidate = async () => {} }: { revalidate?: Revalidate } = {}): FastifyPluginAsyncZod =>
   async (app) => {
     const requireAdmin = adminGuard(db);
+    // The site keeps /cases, /interests and people's pages (which count them) for a day: tell it
+    // after every change the public can see (best effort, never awaited).
+    const refreshRecords = () => void revalidate(["records", "government"]).catch(() => {});
 
     const loadCase = async (id: number) => {
       const [found] = await loadCases(db, [id]);
@@ -111,6 +115,7 @@ export const adminRecordRoutes =
         await saveCase(db, before.id, request.body);
         const after = await loadCase(before.id);
         await audit(db, me.id, "case.update", "case", before.id, before, after);
+        if (before.published) refreshRecords();
         return withProblems(after);
       },
     );
@@ -136,6 +141,7 @@ export const adminRecordRoutes =
           if (before.published !== publish) {
             await db.update(cases).set({ published: publish, updatedAt: new Date() }).where(eq(cases.id, before.id));
             await audit(db, me.id, publish ? "case.publish" : "case.unpublish", "case", before.id);
+            refreshRecords();
           }
           return withProblems(await loadCase(before.id));
         },
@@ -181,6 +187,7 @@ export const adminRecordRoutes =
         await assertPeopleExist(db, [request.body]);
         const [created] = await db.insert(interests).values(request.body).returning();
         await audit(db, me.id, "interest.create", "interest", created!.id, null, storedInterest(created!));
+        if (created!.published) refreshRecords();
         return reply.status(201).send(storedInterest(created!));
       },
     );
@@ -207,6 +214,7 @@ export const adminRecordRoutes =
           .where(eq(interests.id, before.id))
           .returning();
         await audit(db, me.id, "interest.update", "interest", before.id, storedInterest(before), storedInterest(after!));
+        if (before.published || after!.published) refreshRecords();
         return storedInterest(after!);
       },
     );
@@ -221,6 +229,7 @@ export const adminRecordRoutes =
         const [deleted] = await db.delete(interests).where(eq(interests.id, request.params.id)).returning();
         if (!deleted) throw notFound("Interest");
         await audit(db, me.id, "interest.delete", "interest", deleted.id, storedInterest(deleted), null);
+        if (deleted.published) refreshRecords();
         return reply.status(204).send(null);
       },
     );

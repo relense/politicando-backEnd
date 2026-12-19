@@ -285,8 +285,9 @@ it is predictable but never smarter than the title.
   debate), `approved` (Aprovada), `president` (No Presidente), `vetoed` (Vetada), `published`
   (Lei), `rejected` (Rejeitada), `withdrawn` (Retirada). Each summary has the same key in
   `plain.status.group`.
-- `?q=` searches title words (Portuguese stemming, so "habitação" finds "habitacional") or
-  the exact number ("78").
+- `?q=` searches title words (Portuguese stemming, so "habitação" finds "habitacional"), part
+  of the title ignoring case and accents ("acessiv" finds "acessível"; before, accents had to
+  match), or the exact number ("78").
 - `?sort=newest|oldest` by latest activity. The cursor works both ways.
 - The response now has `total` (everything matching the filters) and `stages:
   [{ key, label, plain, count }]`. Stage counts apply every filter **except** `stage`, so tabs

@@ -9,6 +9,7 @@ import { UPCOMING_ELECTIONS } from "../../elections/upcoming.js";
 import { ApiError, notFound } from "../../errors.js";
 import { createVersionedCache } from "../contracts/cache.js";
 import { errorSchema } from "../shared.js";
+import { comparePortuguese } from "../collators.js";
 
 const levelSchema = z.enum(["global", "national", "foreign", "district", "municipality", "parish"]);
 const placeSchema = z.object({
@@ -205,7 +206,7 @@ export const electionRoutes =
         breadcrumb,
         turnout,
         lists: await listRows(election.id, organ, placeKey),
-        children: [...children.rows].sort((a, b) => a.name.localeCompare(b.name, "pt")).map((c) => ({
+        children: [...children.rows].sort((a, b) => comparePortuguese(a.name, b.name)).map((c) => ({
           key: c.key,
           name: c.name,
           level: c.level,

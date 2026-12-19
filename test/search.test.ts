@@ -1,3 +1,4 @@
+import { eq, sql, type SQL } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { agendaEvents, editorialPosts, initiatives, podcastEpisodes, type VoteRecord } from "../src/db/schema.js";
@@ -94,6 +95,32 @@ describe("searching votes", () => {
     expect(await ids("orçamento")).toEqual([]);
     expect(await ids("!!")).toEqual([]);
     expect((await get("/votes?cursor=nope")).status).toBe(400);
+  });
+
+  it("finds initiatives by stemmed words, parts of words without accents, or the number", async () => {
+    const ids = async (q: string) => (await get(`/initiatives?q=${encodeURIComponent(q)}`)).body.items.map((i: { id: number }) => i.id);
+    expect(await ids("arrendamentos")).toEqual([2, 1]);
+    // Part of a word, typed without its accent.
+    expect(await ids("acessív")).toEqual([1]);
+    expect(await ids("ACESSIV")).toEqual([1]);
+    expect(await ids("50")).toEqual([3]);
+    expect(await ids("orçamento")).toEqual([]);
+  });
+
+  it("searches through the stored, indexed copies, never folding every row", async () => {
+    // What Postgres keeps for the search: written by Postgres itself, also on update.
+    await db.update(initiatives).set({ title: "Habitação Pública" }).where(eq(initiatives.id, 3));
+    const [row] = (await db.execute<{ title_folded: string; title_words: string }>(sql`select title_folded, title_words::text from initiatives where id = 3`)).rows;
+    expect(row).toEqual({ title_folded: "habitacao publica", title_words: "'habit':1 'públic':2" });
+    // The plans use the indexes (sequential scans off, so a tiny table can't hide it).
+    const plan = (query: SQL) =>
+      db.transaction(async (tx) => {
+        await tx.execute(sql`set local enable_seqscan = off`);
+        return (await tx.execute<{ "QUERY PLAN": string }>(sql`explain ${query}`)).rows.map((r) => r["QUERY PLAN"]).join("\n");
+      });
+    expect(await plan(sql`select 1 from initiatives where title_folded like '%habit%'`)).toContain("initiatives_title_search_idx");
+    expect(await plan(sql`select 1 from initiatives where title_words @@ websearch_to_tsquery('portuguese', 'habitação')`)).toContain("initiatives_title_words_idx");
+    expect(await plan(sql`select 1 from articles where search_text like '%habit%'`)).toContain("articles_search_idx");
   });
 });
 

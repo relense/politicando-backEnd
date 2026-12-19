@@ -303,12 +303,12 @@ export const buildApp = async ({
       await api.register(explainerRoutes(db));
       await api.register(historyRoutes(db));
       await api.register(legislatureRoutes(db));
-      await api.register(contractRoutes(db, { recheckMs: warmCaches ? 60_000 : 0 }));
+      await api.register(contractRoutes(db));
       await api.register(adminRoutes({ db, secureCookies, loginLimitPerMinute }));
       await api.register(accountRoutes({ db, verifyRecaptcha, secureCookies, loginLimitPerMinute, registerLimitPerHour, mail: newsletter, google }));
       await api.register(notificationRoutes(db));
       await api.register(predictionRoutes(db, { minForPercent: predictionSplitMin }));
-      await api.register(adminRecordRoutes(db));
+      await api.register(adminRecordRoutes(db, { revalidate }));
       await api.register(adminForumRoutes(db, forumSecret));
       await api.register(adminUserRoutes(db));
       await api.register(adminReaderRoutes(db));

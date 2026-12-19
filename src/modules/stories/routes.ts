@@ -181,8 +181,11 @@ const representative = (titles: string[]) => {
 };
 
 /** Visible comments on a story, counting those made on its articles (for sort=comments). */
-const storyCommentsSql = sql`(select count(*)::int from comments c left join articles ca on ca.id = c.article_id
-  where c.hidden_at is null and (c.story_id = st.id or (ca.story_id = st.id and ca.hidden_at is null)))`;
+// Two counts, each by an index (a comment has one target, so none is counted twice); one count with
+// "story or article's story" read every comment for every story.
+const storyCommentsSql = sql`((select count(*)::int from comments c where c.hidden_at is null and c.story_id = st.id)
+  + (select count(*)::int from articles ca join comments c on c.article_id = ca.id
+     where ca.story_id = st.id and ca.hidden_at is null and c.hidden_at is null))`;
 
 /** "Hoje em 5": outlets that told it, plus half a point per Importa mark (up to 5 points). */
 /** "Hoje em 5" favours fresh coverage: a story's score halves every this many hours without a new article. */
@@ -203,12 +206,16 @@ export const storyRoutes =
     /** Visible comments per story, counting those made on its articles too. */
     const commentCounts = async (ids: number[]) => {
       if (ids.length === 0) return new Map<number, number>();
+      const list = sql.join(ids.map((id) => sql`${id}`), sql`, `);
+      // On the story, and on its articles: each part by an index, not every comment.
       const rows = await db.execute<{ id: number; n: number }>(sql`
-        select coalesce(c.story_id, a.story_id) as id, count(*)::int as n
-        from comments c left join articles a on a.id = c.article_id
-        where c.hidden_at is null
-          and (c.story_id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
-            or (a.hidden_at is null and a.story_id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})))
+        select id, sum(n)::int as n from (
+          select c.story_id as id, count(*) as n from comments c
+          where c.hidden_at is null and c.story_id in (${list}) group by 1
+          union all
+          select a.story_id, count(*) from articles a join comments c on c.article_id = a.id
+          where a.hidden_at is null and c.hidden_at is null and a.story_id in (${list}) group by 1
+        ) parts
         group by 1`);
       return new Map(rows.rows.map((r) => [r.id, r.n]));
     };
@@ -231,10 +238,13 @@ export const storyRoutes =
         likes: number;
         created_at: string | Date;
       }>(sql`
-        select distinct on (sid, c.stance) coalesce(c.story_id, a.story_id) as sid, c.stance, c.id, c.username, c.body, c.likes, c.created_at
-        from comments c left join articles a on a.id = c.article_id
+        select distinct on (sid, c.stance) sid, c.stance, c.id, c.username, c.body, c.likes, c.created_at
+        from (
+          select c.story_id as sid, c.id from comments c where c.story_id in (${list})
+          union all
+          select a.story_id, c.id from articles a join comments c on c.article_id = a.id where a.hidden_at is null and a.story_id in (${list})
+        ) found join comments c on c.id = found.id
         where c.hidden_at is null and c.stance is not null and c.likes > 1
-          and (c.story_id in (${list}) or (a.hidden_at is null and a.story_id in (${list})))
         order by sid, c.stance, c.likes desc, c.created_at asc, c.id asc`);
       for (const r of rows.rows) {
         const debate = result.get(r.sid) ?? { agree: null, disagree: null };

@@ -12,13 +12,14 @@ import { currentPositions, positionSince } from "../../parliament/leadership.js"
 import { deputyPage } from "../../people/path.js";
 import { PRESIDENTS } from "../../presidency/presidents.js";
 import { SEAT_MAP_HEIGHT, SEAT_MAP_LEGISLATURE, SEAT_MAP_SOURCE, SEATS } from "../../parliament/seatMap.js";
-import { articleColumns, articleSchema, decodeOffset, encodeOffset } from "../articles/routes.js";
+import { articleColumns, articleSchema, decodeOffset, encodeOffset, escapeLike, foldText } from "../articles/routes.js";
 import { matchesText } from "../search.js";
 import { errorSchema } from "../shared.js";
 import { initiativePageUrl } from "../../parliament/initiativeText.js";
 import { byDeputies, countVote } from "../../parliament/voteBar.js";
 import { seatsOnDate, votedInitiatives } from "./votesCache.js";
 import { cdnImages, deputyPhoto } from "../../storage/mirrorImages.js";
+import { compareNumeric } from "../collators.js";
 
 const MAX_POSTGRES_INT = 2_147_483_647;
 const idParams = z.object({ id: z.coerce.number().int().positive().max(MAX_POSTGRES_INT) });
@@ -639,7 +640,7 @@ export const parliamentRoutes =
               }),
           )
           // A total order (the same vote can be recorded under several initiatives), so pages never repeat.
-          .sort((a, b) => b.vote.date.localeCompare(a.vote.date) || String(b.vote.id).localeCompare(String(a.vote.id), "en", { numeric: true }) || b.initiative.id - a.initiative.id);
+          .sort((a, b) => b.vote.date.localeCompare(a.vote.date) || compareNumeric(String(b.vote.id), String(a.vote.id)) || b.initiative.id - a.initiative.id);
 
         const summary = { favor: 0, against: 0, abstention: 0, absent: 0, unknown: 0, brokeRanks: 0, votesRecorded: 0, votesInferred: 0, againstCaucus: 0 };
         for (const item of all) {
@@ -733,8 +734,9 @@ export const parliamentRoutes =
         if (presidency) conditions.push(sql`initiatives.presidency->>'status' = ${presidency}`);
         if (type) conditions.push(eq(initiatives.type, type));
         if (q) {
-          const words = sql`to_tsvector('portuguese', initiatives.title) @@ websearch_to_tsquery('portuguese', ${q})`;
-          conditions.push(sql`(${words} or initiatives.title ilike ${`%${q.replace(/[\\%_]/g, "\\$&")}%`} or initiatives.number = ${q})`);
+          // Stored words and folded title (both indexed): never worked out per row.
+          const words = sql`initiatives.title_words @@ websearch_to_tsquery('portuguese', ${q})`;
+          conditions.push(sql`(${words} or initiatives.title_folded like ${`%${escapeLike(foldText(q))}%`} or initiatives.number = ${q})`);
         }
         if (party !== undefined) {
           const [found] = await db.select({ id: parties.id }).from(parties).where(eq(parties.slug, party));
@@ -916,7 +918,8 @@ export const parliamentRoutes =
         const offset = cursor ? decodeOffset(cursor) : 0;
         const number = q ? /^(\d+)(?:\/[IVXLC]+)?$/i.exec(q.replace(/\s+/g, ""))?.[1] : undefined;
         const exact = number ? sql`initiatives.number = ${number}` : sql`false`;
-        const where = q ? (number ? sql`(${exact} or ${matchesText(sql`initiatives.title`, q)})` : matchesText(sql`initiatives.title`, q)) : sql`true`;
+        const titleMatches = q ? matchesText(sql`initiatives.title`, q, { stems: sql`initiatives.title_words`, folded: sql`initiatives.title_folded` }) : sql`true`;
+        const where = q ? (number ? sql`(${exact} or ${titleMatches})` : titleMatches) : sql`true`;
         const from = sql`from initiatives cross join lateral jsonb_array_elements(initiatives.votes) with ordinality as e(vote, n) where ${where}`;
         const [rows, counted] = await Promise.all([
           db.execute<{ id: number; type: string; number: string; title: string; vote: VoteRecord }>(sql`
