@@ -169,10 +169,45 @@ export const importLocalElected = async (db: Db, file: LocalElectedFile) => {
         set: { name: file.source.name, url: file.source.url, asOf: file.source.asOf, hash, importedAt: new Date() },
       });
   });
+  await refreshLocalElectedFlags(db, file.election);
   const stored = await db.select({ n: sql<number>`count(*)::int` }).from(localElected).where(eq(localElected.electionId, file.election));
   // The file is committed to the repo (its history keeps each version); the log notes when each was loaded.
   await recordImport(db, { source: "local_elected", dataset: `${file.election}@${file.source.asOf}`, file: { url: file.source.url, sha256: hash, bytes: byteLength(JSON.stringify(file)) }, records: file.bodies.length });
   return { election: file.election, bodies: file.bodies.length, members: stored[0]?.n ?? 0, unmatched, unreadable, mismatched };
+};
+
+/**
+ * Who is shown and who presides (local_elected.shown, .presides), from the election's results:
+ * worked out here so the name search reads two columns instead of checking every match (a
+ * common surname matches thousands). Run after loading names and after importing results;
+ * only rows whose answer changed are written.
+ */
+export const refreshLocalElectedFlags = async (db: Db, electionId?: string) => {
+  const only = (column: string) => (electionId ? sql`and ${sql.identifier(column)}.election_id = ${electionId}` : sql``);
+  const result = await db.execute(sql`
+    with counts as (
+      select election_id, place_key, organ, list, count(*)::int as n from local_elected e where true ${only("e")}
+      group by election_id, place_key, organ, list
+    ),
+    top as (
+      select distinct on (election_id, place_key, organ) election_id, place_key, organ, list
+      from election_results w where coalesce(w.mandates, 0) > 0 ${only("w")}
+      order by election_id, place_key, organ, votes desc, mandates desc
+    ),
+    flags as (
+      select e.election_id, e.place_key, e.organ, e.list, e.position,
+        coalesce(coalesce(r.mandates, 0) > 0 and r.mandates = c.n, false) as shown,
+        coalesce(e.organ <> 'AM' and e.position = 1 and t.list = e.list, false) as presides
+      from local_elected e
+      join counts c using (election_id, place_key, organ, list)
+      left join election_results r using (election_id, place_key, organ, list)
+      left join top t using (election_id, place_key, organ)
+    )
+    update local_elected x set shown = f.shown, presides = f.presides
+    from flags f
+    where (x.election_id, x.place_key, x.organ, x.list, x.position) = (f.election_id, f.place_key, f.organ, f.list, f.position)
+      and (x.shown, x.presides) is distinct from (f.shown, f.presides)`);
+  return result.rowCount ?? 0;
 };
 
 /** Every converted map in the repo; run by the seed. */

@@ -6,6 +6,7 @@ import { ARCHIVE, importArchive } from "../elections/archive/index.js";
 import { importElection } from "../elections/import.js";
 import { importMayors } from "../elections/mayors.js";
 import { createPoliteClient } from "../ingestion/politeClient.js";
+import { refreshLocalElectedFlags } from "../places/localElected.js";
 import { createRevalidator } from "../revalidate.js";
 import { notingPages, recordImport } from "../sources/importLog.js";
 
@@ -64,6 +65,8 @@ try {
   }
   // The site keeps election, place and local official pages for a day (needs FRONTEND_REVALIDATE_URL
   // and REVALIDATE_SECRET in the environment this runs in; without them, nothing is sent).
+  // New results can change who presides among the local officials already loaded.
+  if (imported > 0) console.log(JSON.stringify({ localElectedFlags: await refreshLocalElectedFlags(db) }));
   if (historic.length > 0 || imported > 0) await createRevalidator()(["elections"]);
 } catch (error) {
   console.error("Election import failed:", error);
